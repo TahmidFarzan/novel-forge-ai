@@ -3,15 +3,24 @@
 namespace App\Services\BackOffice;
 
 use App\Helpers\AiPromptGeneratorHelper;
+use App\Models\AiBrain;
+use App\Models\AiPrompt;
 use App\Models\Novel;
 use App\Models\NovelChapter;
 use App\Support\PromptContextEncoder;
 use Exception;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use UnexpectedValueException;
 
 class OllamaService
 {
+    public const string PROMPT_FOUNDATION = 'Foundation';
+
+    public const string PROMPT_PLAN_CHAPTER = 'PlanChapter';
+
+    public const string PROMPT_CHAPTER_CONTENT = 'ChapterContent';
+
     public const int DEFAULT_HTTP_TIMEOUT_SECONDS = 600;
 
     public const int DEFAULT_API_CONNECT_TIMEOUT_SECONDS = 10;
@@ -24,25 +33,41 @@ class OllamaService
 
     public const int EXECUTION_TIME_MARGIN = 30;
 
-    public function generate(string $stepName, string $url, string $model, string $partialPrompt, array $inputs, ?int $maxOutputTokens = null, ?int $timeout = null): array
+    protected NovelPromptBuilder $novelPromptBuilder;
+
+    public function __construct(NovelPromptBuilder $novelPromptBuilder, private AiPromptService $aiPromptService)
     {
-        $fullPrompt = AiPromptGeneratorHelper::applyMaxOutputTokenInstruction(
-            AiPromptGeneratorHelper::generateFullPrompt($partialPrompt, $inputs),
-            $maxOutputTokens,
-        );
-
-        $unresolved = AiPromptGeneratorHelper::unresolvedPlaceholders($fullPrompt);
-
-        if ($unresolved !== []) {
-            throw new Exception(
-                sprintf('The [%s] prompt still contains unresolved placeholders: %s.', $stepName, implode(', ', $unresolved))
-            );
-        }
-
-        return $this->sendPostRequest($stepName, $url, $model, $fullPrompt, $maxOutputTokens, $timeout);
+        $this->novelPromptBuilder = $novelPromptBuilder;
     }
 
-    public function sendPostRequest(string $stepName, string $url, string $model, mixed $data = null, ?int $maxOutputTokens = null, ?int $timeout = null): array
+    public function generateForNovel(string $promptCode, Novel $novel, array $inputs): array
+    {
+        $brain = $novel->aiBrain;
+
+        if (! $brain instanceof AiBrain) {
+            throw new UnexpectedValueException('No AI Brain is configured for this novel.');
+        }
+
+        return $this->generate(
+            $promptCode,
+            $brain->api_url,
+            $brain->model,
+            $this->aiPromptService->findByCode($promptCode),
+            $inputs,
+            $brain->max_output_tokens,
+            $brain->timeout_seconds,
+        );
+    }
+
+    public function generate(string $promptCode, string $url, string $model, AiPrompt|string $aiPrompt, array $inputs, ?int $maxOutputTokens = null, ?int $timeout = null): array
+    {
+        $prompt = $aiPrompt instanceof AiPrompt ? (string) $aiPrompt->prompt : $aiPrompt;
+        $fullPrompt = $this->novelPromptBuilder->buildFromPrompt($prompt, $promptCode, $inputs, $maxOutputTokens);
+
+        return $this->sendPostRequest($promptCode, $url, $model, $fullPrompt, $maxOutputTokens, $timeout);
+    }
+
+    public function sendPostRequest(string $promptCode, string $url, string $model, mixed $data = null, ?int $maxOutputTokens = null, ?int $timeout = null): array
     {
         $requestTimeout = $this->resolveTimeout($timeout);
 
@@ -51,10 +76,10 @@ class OllamaService
         $payload = $this->buildPayload($model, $data, $maxOutputTokens);
 
         try {
-            $response = $this->post($stepName, rtrim($url, '/'), $payload, $requestTimeout);
+            $response = $this->post($promptCode, rtrim($url, '/'), $payload, $requestTimeout);
         } catch (Exception $exception) {
             Log::error('AI generation request failed.', [
-                'step' => $stepName,
+                'prompt' => $promptCode,
                 'model' => $model,
                 'timeout' => $requestTimeout,
                 'exception' => $exception::class,
@@ -64,7 +89,7 @@ class OllamaService
             throw $exception;
         }
 
-        return $this->aiResponseFormats($stepName, $response);
+        return $this->aiResponseFormats($promptCode, $response);
     }
 
     public function resolveTimeout(?int $timeout): int
@@ -96,37 +121,9 @@ class OllamaService
 
     public function foundationInputs(array $inputs): array
     {
-        $language = $inputs['language'] ?? null;
-        $audience = $inputs['audience'] ?? null;
-        $novelType = $inputs['novel_type'] ?? null;
-        $genres = collect($inputs['genres'] ?? []);
-        $genrePromptInstruction = '';
-
-        foreach ($genres as $genre) {
-
-            $gInstruction = trim($genre->prompt_instruction ?? '');
-
-            if ($gInstruction === '') {
-                continue;
-            }
-
-            if (! str_ends_with($gInstruction, '.')) {
-                $gInstruction .= '.';
-            }
-
-            if ($genrePromptInstruction !== '') {
-                $genrePromptInstruction .= ' ';
-            }
-
-            $genrePromptInstruction .= $gInstruction;
-        }
-
         return [
-            'language' => $language?->name,
-            'additional_information' => $inputs['additional_information'] ?? 'Auto',
-            'genre_prompt_instruction' => $genrePromptInstruction,
-            'audience_instruction' => $audience?->prompt_instruction,
-            'novel_type_instruction' => $novelType?->prompt_instruction,
+            'idea' => (string) ($inputs['idea'] ?? ''),
+            'language_instruction' => (string) ($inputs['language_instruction'] ?? NovelPromptBuilder::DEFAULT_LANGUAGE_INSTRUCTION),
         ];
     }
 
@@ -151,7 +148,7 @@ class OllamaService
         $dialoguePlans = $this->chapterDialoguePlans($novel, $scenePlans);
 
         return [
-            'language' => $novel->language?->name ?? '',
+            'language' => 'Use the language of the novel foundation. If it does not clearly indicate a language, use English.',
             'foundation' => PromptContextEncoder::encode($novel->foundation ?? []),
             'characters' => PromptContextEncoder::encode($novel->characters ?? []),
             'world_bible' => PromptContextEncoder::encode($novel->world_bible ?? []),
@@ -164,23 +161,23 @@ class OllamaService
         ];
     }
 
-    public function aiResponseFormats(string $stepName, mixed $apiResponse): array
+    public function aiResponseFormats(string $promptCode, mixed $apiResponse): array
     {
-        $content = $this->messageContent($stepName, $apiResponse);
-        $decoded = $this->decodeJsonObject($content, $stepName);
+        $content = $this->messageContent($promptCode, $apiResponse);
+        $decoded = $this->decodeJsonObject($content, $promptCode);
 
-        return match ($stepName) {
-            AiPromptGeneratorHelper::AI_PROMPT_NAME_FOUNDATION => $this->foundationResponseFormat($decoded, $stepName),
-            AiPromptGeneratorHelper::AI_PROMPT_NAME_PLAN_CHAPTER => $this->planChapterResponseFormat($decoded, $stepName),
-            AiPromptGeneratorHelper::AI_PROMPT_NAME_CHAPTER_CONTENT => $this->chapterContentResponseFormat($decoded, $stepName),
-            default => throw new Exception("Unknown AI step name [{$stepName}]."),
+        return match ($promptCode) {
+            self::PROMPT_FOUNDATION => $this->foundationResponseFormat($decoded),
+            self::PROMPT_PLAN_CHAPTER, AiPromptGeneratorHelper::AI_PROMPT_NAME_PLAN_CHAPTER => $this->planChapterResponseFormat($decoded),
+            self::PROMPT_CHAPTER_CONTENT, AiPromptGeneratorHelper::AI_PROMPT_NAME_CHAPTER_CONTENT => $this->chapterContentResponseFormat($decoded),
+            default => throw new Exception("Unknown AI prompt code [{$promptCode}]."),
         };
     }
 
-    private function messageContent(string $stepName, mixed $apiResponse): string
+    private function messageContent(string $promptCode, mixed $apiResponse): string
     {
         if (! is_array($apiResponse)) {
-            throw new Exception('The AI response was not usable for this step. The provider response was not a JSON object.');
+            throw new UnexpectedValueException('The AI response was not usable for this step. The provider response was not a JSON object.');
         }
 
         $content = data_get($apiResponse, 'choices.0.message.content');
@@ -189,7 +186,7 @@ class OllamaService
         }
 
         if (! is_string($content) || trim($content) === '') {
-            throw new Exception('The AI response was not usable for this step. The provider response contained no message content.');
+            throw new UnexpectedValueException('The AI response was not usable for this step. The provider response contained no message content.');
         }
 
         $finishReason = data_get($apiResponse, 'choices.0.finish_reason');
@@ -199,35 +196,35 @@ class OllamaService
 
         if (in_array($finishReason, ['length', 'max_tokens', 'limit'], true)) {
             Log::error('AI response was truncated by the provider.', [
-                'step' => $stepName,
+                'prompt' => $promptCode,
                 'finish_reason' => $finishReason,
                 'content' => $content,
             ]);
 
-            throw new Exception('The AI response was cut off before it was complete. Retry.');
+            throw new UnexpectedValueException('The AI response was cut off before it was complete. Retry.');
         }
 
         return $content;
     }
 
-    private function decodeJsonObject(string $content, string $stepName): array
+    private function decodeJsonObject(string $content, string $promptCode): array
     {
         $normalized = $this->normalizeJsonText($content);
         $decoded = json_decode($normalized, true);
 
         if (json_last_error() !== JSON_ERROR_NONE) {
-            Log::error('AI response was not valid JSON.', ['step' => $stepName, 'error' => json_last_error_msg(), "content" => $normalized]);
-            throw new Exception('The AI response was not valid JSON. '.json_last_error_msg());
+            Log::error('AI response was not valid JSON.', ['prompt' => $promptCode, 'error' => json_last_error_msg(), 'content' => $normalized]);
+            throw new UnexpectedValueException('The AI response was not valid JSON. '.json_last_error_msg());
         }
 
         if (! is_array($decoded)) {
-            Log::error('AI response was not a JSON object or array.', ['step' => $stepName, 'type' => get_debug_type($decoded), "content" => $normalized]);
+            Log::error('AI response was not a JSON object or array.', ['prompt' => $promptCode, 'type' => get_debug_type($decoded), 'content' => $normalized]);
 
-            throw new Exception(sprintf('The AI response was not valid JSON. Expected a JSON object or array, got %s.', get_debug_type($decoded)));
+            throw new UnexpectedValueException(sprintf('The AI response was not valid JSON. Expected a JSON object or array, got %s.', get_debug_type($decoded)));
         }
 
         if ($decoded === []) {
-            throw new Exception('The AI response was not usable for this step. The AI returned an empty JSON object.');
+            throw new UnexpectedValueException('The AI response was not usable for this step. The AI returned an empty JSON object.');
         }
 
         return $decoded;
@@ -351,7 +348,7 @@ class OllamaService
         return null;
     }
 
-    private function post(string $stepName, string $endpoint, array $payload, int $timeout): mixed
+    private function post(string $promptCode, string $endpoint, array $payload, int $timeout): mixed
     {
         $requestEndpoint = rtrim($endpoint, '/');
 
@@ -367,7 +364,7 @@ class OllamaService
             $response = $http->post($requestEndpoint, $payload);
         } catch (Exception $exception) {
             Log::error('AI transport failure.', [
-                'step' => $stepName,
+                'prompt' => $promptCode,
                 'status' => $exception->getCode(),
                 'detail' => (string) $exception->getMessage(),
             ]);
@@ -377,7 +374,7 @@ class OllamaService
 
         if (! $response->successful()) {
             Log::error('AI provider responded with an error.', [
-                'step' => $stepName,
+                'prompt' => $promptCode,
                 'status' => $response->status(),
                 'excerpt' => (string) $response->body(),
             ]);
@@ -456,12 +453,12 @@ class OllamaService
         return (string) $data;
     }
 
-    private function foundationResponseFormat(array $decoded, string $stepName): array
+    private function foundationResponseFormat(array $decoded): array
     {
         $title = $decoded['title'] ?? null;
 
         if (! is_string($title) || trim($title) === '') {
-            throw new Exception('The AI response was not usable for this step. It contained no novel title. Retry.');
+            throw new UnexpectedValueException('The AI response was not usable for this step. It contained no novel title. Retry.');
         }
 
         return [
@@ -481,12 +478,12 @@ class OllamaService
         ];
     }
 
-    private function planChapterResponseFormat(array $decoded, string $stepName): array
+    private function planChapterResponseFormat(array $decoded): array
     {
         $chapterPlan = $this->formatAsList($decoded['chapter_plan'] ?? []);
 
         if ($chapterPlan === []) {
-            throw new Exception('The AI response was not usable for this step. It contained no chapter plan, so no chapters could be created. Retry.');
+            throw new UnexpectedValueException('The AI response was not usable for this step. It contained no chapter plan, so no chapters could be created. Retry.');
         }
 
         return [
@@ -500,12 +497,12 @@ class OllamaService
         ];
     }
 
-    private function chapterContentResponseFormat(array $decoded, string $stepName): array
+    private function chapterContentResponseFormat(array $decoded): array
     {
         $content = $decoded['chapter_content'] ?? null;
 
         if (! is_string($content) || trim($content) === '') {
-            throw new Exception('The AI response was not usable for this step. It contained no chapter content. Retry.');
+            throw new UnexpectedValueException('The AI response was not usable for this step. It contained no chapter content. Retry.');
         }
 
         return [

@@ -41,4 +41,11 @@ class PromptContextEncoderTest extends TestCase
 
         PromptContextEncoder::encode(['broken' => "\xB1\x31"]);
     }
+
+    public function test_quotes_backslashes_and_line_breaks_round_trip_as_json(): void
+    {
+        $context = ['dialogue' => ["\"Turn back\"\nFollow C:\\Maps\tquietly."], 'silent' => false];
+
+        $this->assertSame($context, json_decode(PromptContextEncoder::encode($context), true, flags: JSON_THROW_ON_ERROR));
+    }
 }

@@ -2,18 +2,22 @@
 
 namespace Tests\Feature;
 
-// use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\UsesNovelFixtures;
 use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
-    /**
-     * A basic test example.
-     */
-    public function test_the_application_returns_a_successful_response(): void
-    {
-        $response = $this->get('/');
+    use UsesNovelFixtures;
 
-        $response->assertStatus(200);
+    public function test_the_root_redirects_to_the_home_page(): void
+    {
+        $this->setUpNovelFixtures();
+
+        $this->get('/')->assertRedirect('/home');
+
+        $this->get('/home', [
+            'X-Inertia' => 'true',
+            'X-Inertia-Version' => 'v'.now()->format('dmY'),
+        ])->assertOk()->assertJsonPath('component', 'Home');
     }
 }

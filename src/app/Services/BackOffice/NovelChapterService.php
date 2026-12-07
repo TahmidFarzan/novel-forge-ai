@@ -2,8 +2,6 @@
 
 namespace App\Services\BackOffice;
 
-use App\Models\AiBrain;
-use App\Models\AiPrompt;
 use App\Models\Novel;
 use App\Models\NovelChapter;
 use Exception;
@@ -11,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use UnexpectedValueException;
 
 class NovelChapterService
 {
@@ -23,7 +22,7 @@ class NovelChapterService
 
     public function new(): NovelChapter
     {
-        return new NovelChapter();
+        return new NovelChapter;
     }
 
     public function find(Novel $novel, string $slug): NovelChapter
@@ -33,7 +32,7 @@ class NovelChapterService
 
             'createdBy',
 
-            'activityLogs' => fn($query) => $query->latest()->limit(10),
+            'activityLogs' => fn ($query) => $query->latest()->limit(10),
             'activityLogs.causer',
 
             'latestActivityLog',
@@ -48,7 +47,7 @@ class NovelChapterService
 
             'createdBy',
 
-            'activityLogs' => fn($query) => $query->latest()->limit(10),
+            'activityLogs' => fn ($query) => $query->latest()->limit(10),
             'activityLogs.causer',
 
             'latestActivityLog',
@@ -73,20 +72,13 @@ class NovelChapterService
         }
 
         if ($request->filled('search')) {
-            $search     = $request->input('search');
+            $search = $request->input('search');
             $likeSearch = "%{$search}%";
 
             $query->whereAny([
                 'no',
                 'title',
             ], 'like', $likeSearch);
-        }
-
-        if ($request->filled('genre_id')) {
-            $query->whereHas(
-                'genres',
-                fn($query) => $query->where('genres.id', $request->input('genre_id'))
-            );
         }
 
         $query->where('novel_id', $novel->id);
@@ -99,13 +91,13 @@ class NovelChapterService
     public function syncChaptersFromPlan(Novel $novel, array $chapterPlan, array $chapterSummaries): void
     {
         if (empty($chapterPlan)) {
-            throw new Exception('Chapter plan is empty.');
+            throw new UnexpectedValueException('Chapter plan is empty.');
         }
 
         $summaries = [];
 
         foreach ($chapterSummaries as $chapterSummary) {
-            $no = (string) ((array) $chapterSummary)['chapter_number'] ?? '';
+            $no = (string) (((array) $chapterSummary)['chapter_number'] ?? '');
 
             if ($no !== '') {
                 $summaries[$no] = (array) $chapterSummary;
@@ -113,15 +105,19 @@ class NovelChapterService
         }
 
         DB::transaction(function () use ($novel, $chapterPlan, $summaries) {
+            $previousNumber = 0;
+
             foreach ($chapterPlan as $chapterPlanEntry) {
                 $chapterPlanEntry = (array) $chapterPlanEntry;
-                $no               = (string) ($chapterPlanEntry['chapter_number'] ?? '');
+                $no = (string) ($chapterPlanEntry['chapter_number'] ?? '');
 
-                if ($no === '') {
-                    continue;
+                if (! ctype_digit($no) || (int) $no < 1 || (int) $no <= $previousNumber) {
+                    throw new UnexpectedValueException('Chapter plan numbers must be positive and strictly ascending.');
                 }
 
-                $summery = $this->encodeChapterSummary($summaries[$no] ?? [], $no);
+                $previousNumber = (int) $no;
+
+                $summery = $this->encodeChapterSummary($summaries[$no] ?? []);
 
                 $novelChapter = NovelChapter::query()
                     ->where('novel_id', $novel->id)
@@ -129,36 +125,139 @@ class NovelChapterService
                     ->first();
 
                 if (! $novelChapter) {
-                    $novelChapter                = new NovelChapter();
-                    $novelChapter->novel_id      = $novel->id;
-                    $novelChapter->no            = $no;
-                    $novelChapter->created_by_id = Auth::id();
+                    $novelChapter = new NovelChapter;
+                    $novelChapter->novel_id = $novel->id;
+                    $novelChapter->no = $no;
+                    $novelChapter->created_by_id = Auth::id() ?? $novel->created_by_id;
                 }
 
-                $novelChapter->title   = (string) ($chapterPlanEntry['title'] ?? $summaries[$no]['chapter_title'] ?? '');
+                $novelChapter->title = (string) ($chapterPlanEntry['title'] ?? $summaries[$no]['chapter_title'] ?? '');
                 $novelChapter->summery = $summery;
 
-                $novelChapter->save();
+                if (! $novelChapter->save()) {
+                    throw new Exception('A chapter could not be synchronized.');
+                }
             }
         });
     }
 
-    public function generateChapterContent(Novel $novel, NovelChapter $novelChapter, string $stepName, AiPrompt $aiPrompt, AiBrain $aiBrain): void
+    public function generateChapterContent(Novel $novel, NovelChapter $chapter): string
     {
-        $stepData = $this->ollamaService->generate(
-            $stepName,
-            $aiBrain->api_url,
-            $aiBrain->model,
-            $aiPrompt->prompt,
-            $this->ollamaService->chapterContentInputs($novel, $novelChapter),
-            $aiBrain->max_output_tokens,
-            $aiBrain->timeout_seconds,
+        $response = $this->ollamaService->generateForNovel(
+            OllamaService::PROMPT_CHAPTER_CONTENT,
+            $novel,
+            $this->ollamaService->chapterContentInputs($novel, $chapter),
         );
 
-        $this->saveContentByNovel($novelChapter, $stepData['chapter_content']);
+        return $response['chapter_content'];
     }
 
-    private function encodeChapterSummary(array $chapterSummary, string $no): string
+    public function nextChapterWithoutContent(Novel $novel): ?NovelChapter
+    {
+        return $novel->novelChapters()
+            ->orderByRaw('CAST(no AS UNSIGNED) ASC')
+            ->orderBy('id')
+            ->cursor()
+            ->first(fn (NovelChapter $chapter) => ! $this->hasContent($chapter));
+    }
+
+    public function chapterCounts(Novel $novel): array
+    {
+        $counts = ['total' => 0, 'completed' => 0];
+
+        if (! $novel->exists) {
+            return $counts;
+        }
+
+        $chapters = $novel->relationLoaded('novelChapters')
+            ? $novel->novelChapters
+            : $novel->novelChapters()->select('content')->cursor();
+
+        foreach ($chapters as $chapter) {
+            $counts['total']++;
+            $counts['completed'] += (int) $this->hasContent($chapter);
+        }
+
+        return $counts;
+    }
+
+    public function completionFindings(Novel $novel): array
+    {
+        $chapterPlan = $novel->chapter_plan ?? [];
+
+        if (! is_array($chapterPlan) || empty($chapterPlan)) {
+            return ['Novel has no chapter plan.'];
+        }
+
+        $chapters = $novel->novelChapters()->get(['no', 'content']);
+
+        if ($chapters->isEmpty()) {
+            return ['No novel chapters found.'];
+        }
+
+        $expectedNumbers = collect($chapterPlan)
+            ->map(fn ($entry) => (string) ($entry['chapter_number'] ?? ''))
+            ->values();
+
+        $orderedExpectedNumbers = $expectedNumbers->implode(',');
+        $sortedExpectedNumbers = $expectedNumbers
+            ->sortBy(fn ($no) => (int) $no, SORT_REGULAR)
+            ->values()
+            ->implode(',');
+
+        $actualNumbers = $chapters->map(fn ($chapter) => (string) $chapter->no)->values();
+
+        $missingChapters = $expectedNumbers
+            ->diff($actualNumbers)
+            ->unique()
+            ->values();
+
+        $duplicateChapters = $chapters
+            ->groupBy('no')
+            ->filter(fn ($group) => $group->count() > 1)
+            ->keys()
+            ->map(fn ($no) => (string) $no)
+            ->values();
+
+        $extraChapters = $actualNumbers
+            ->diff($expectedNumbers)
+            ->unique()
+            ->values();
+
+        $missingContents = collect();
+
+        foreach ($chapters as $chapter) {
+            if (! $this->hasContent($chapter)) {
+                $missingContents->push((string) $chapter->no);
+            }
+        }
+
+        $findings = [];
+
+        if ($orderedExpectedNumbers !== $sortedExpectedNumbers || $expectedNumbers->unique()->count() !== count($chapterPlan)) {
+            $findings[] = 'Chapter plan ordering is invalid.';
+        }
+
+        if ($missingChapters->isNotEmpty()) {
+            $findings[] = 'Missing chapters: '.$missingChapters->implode(', ').'.';
+        }
+
+        if ($missingContents->isNotEmpty()) {
+            $findings[] = 'Missing contents: '.$missingContents->implode(', ').'.';
+        }
+
+        if ($duplicateChapters->isNotEmpty()) {
+            $findings[] = 'Duplicate chapters: '.$duplicateChapters->implode(', ').'.';
+        }
+
+        if ($extraChapters->isNotEmpty()) {
+            $findings[] = 'Unexpected chapters: '.$extraChapters->implode(', ').'.';
+        }
+
+        return $findings;
+    }
+
+    private function encodeChapterSummary(array $chapterSummary): string
     {
         $summary = $chapterSummary['chapter_summary'] ?? null;
 
@@ -178,10 +277,12 @@ class NovelChapterService
     public function saveContentByNovel(NovelChapter $novelChapter, string $content): void
     {
         DB::transaction(function () use ($novelChapter, $content) {
-            $novelChapter->content    = $content;
+            $novelChapter->content = $content;
             $novelChapter->word_count = $this->wordCount($content);
 
-            $novelChapter->save();
+            if (! $novelChapter->save()) {
+                throw new Exception('Chapter content could not be saved.');
+            }
         });
     }
 
@@ -205,7 +306,7 @@ class NovelChapterService
             });
 
             return [
-                'status'  => 'success',
+                'status' => 'success',
                 'message' => 'Novel chapter deleted successfully.',
             ];
         } catch (Exception $exception) {
@@ -215,7 +316,7 @@ class NovelChapterService
             ]);
 
             return [
-                'status'  => 'error',
+                'status' => 'error',
                 'message' => 'Failed to delete novel chapter. Please try again.',
             ];
         }

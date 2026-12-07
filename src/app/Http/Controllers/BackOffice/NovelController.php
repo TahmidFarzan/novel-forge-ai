@@ -3,11 +3,10 @@
 namespace App\Http\Controllers\BackOffice;
 
 use App\Http\Controllers\Controller;
-use App\Helpers\NovelHelper;
 use App\Http\Requests\NovelGenerationRequest;
 use App\Models\Novel;
+use App\Services\BackOffice\NovelGenerationStateService;
 use App\Services\BackOffice\NovelGeneratorService;
-use App\Services\BackOffice\NovelGeneratorStepService;
 use App\Services\BackOffice\NovelService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,12 +17,13 @@ use Inertia\Response as InertiaResponse;
 class NovelController extends Controller
 {
     protected NovelService $novelService;
-    protected NovelGeneratorStepService $novelGeneratorStepService;
 
-    public function __construct(NovelService $novelService, NovelGeneratorStepService $novelGeneratorStepService)
+    protected NovelGenerationStateService $novelGenerationStateService;
+
+    public function __construct(NovelService $novelService, NovelGenerationStateService $novelGenerationStateService)
     {
         $this->novelService = $novelService;
-        $this->novelGeneratorStepService = $novelGeneratorStepService;
+        $this->novelGenerationStateService = $novelGenerationStateService;
     }
 
     public function index(Request $request): InertiaResponse
@@ -45,17 +45,10 @@ class NovelController extends Controller
         return $this->renderGenerationPage($request, $novel);
     }
 
-    public function edit(Request $request, string $slug): RedirectResponse|InertiaResponse
+    public function edit(Request $request, string $slug): InertiaResponse
     {
         $novel = $this->novelService->find($slug);
         Gate::authorize('update', $novel);
-
-        if ($novel->status === NovelHelper::STATUS_COMPLETE) {
-            return to_route('back-office.novels.index')->with('flash_message', [
-                'message' => 'This novel is already completed and locked from further generation.',
-                'status'  => 'info',
-            ]);
-        }
 
         return $this->renderGenerationPage($request, $novel);
     }
@@ -67,14 +60,14 @@ class NovelController extends Controller
 
         $result = $this->novelService->createFromGenerationRequest($request);
 
-        if ($result['status'] !== NovelGeneratorService::STATUS_SUCCESS || ! $result['novel']?->slug) {
+        if (! $result['novel']?->slug) {
             return to_route('back-office.novels.create')->with('flash_message', [
                 'message' => $result['message'],
-                'status'  => $result['status'],
+                'status' => $result['status'],
             ]);
         }
 
-        return $this->editRedirect($result['novel']->slug, true, $result['message'], $result['status']);
+        return $this->generationRedirect($result, autoContinue: true);
     }
 
     public function generate(string $slug): RedirectResponse
@@ -82,21 +75,7 @@ class NovelController extends Controller
         $novel = $this->novelService->find($slug);
         Gate::authorize('update', $novel);
 
-        $result = $this->novelService->generate($novel);
-
-        if ($novel->status === NovelHelper::STATUS_COMPLETE) {
-            return to_route('back-office.novels.index')->with('flash_message', [
-                'message' => $result['message'],
-                'status'  => $result['status'],
-            ]);
-        }
-
-        return $this->editRedirect(
-            $slug,
-            $result['status'] === NovelGeneratorService::STATUS_SUCCESS,
-            $result['message'],
-            $this->flashStatus($result['status']),
-        );
+        return $this->generationRedirect($this->novelService->generate($novel), autoContinue: true);
     }
 
     public function stop(string $slug): RedirectResponse
@@ -104,9 +83,7 @@ class NovelController extends Controller
         $novel = $this->novelService->find($slug);
         Gate::authorize('update', $novel);
 
-        $result = $this->novelService->stop($novel);
-
-        return $this->editRedirect($slug, false, $result['message'], $this->flashStatus($result['status']));
+        return $this->generationRedirect($this->novelService->stop($novel), autoContinue: false);
     }
 
     public function delete(string $slug): RedirectResponse
@@ -119,16 +96,16 @@ class NovelController extends Controller
 
         return to_route('back-office.novels.index')->with('flash_message', [
             'message' => $result['message'],
-            'status'  => $result['status'],
+            'status' => $result['status'],
         ]);
     }
 
     private function renderGenerationPage(Request $request, Novel $novel): InertiaResponse
     {
         return Inertia::render('back-office/novels/Create', [
-            'novel'           => $novel,
-            'generationState' => $this->novelGeneratorStepService->state($novel),
-            'auto'            => $request->boolean('auto'),
+            'novel' => $novel,
+            'generationState' => $this->novelGenerationStateService->state($novel),
+            'auto' => $request->boolean('auto'),
         ]);
     }
 
@@ -136,18 +113,34 @@ class NovelController extends Controller
     {
         return match ($status) {
             NovelGeneratorService::STATUS_SUCCESS => 'success',
-            NovelGeneratorService::STATUS_BUSY    => 'info',
-            default                              => 'error',
+            NovelGeneratorService::STATUS_BUSY => 'info',
+            default => 'error',
         };
     }
 
-    private function editRedirect(string $slug, bool $auto, string $message, string $status): RedirectResponse
+    private function generationRedirect(array $result, bool $autoContinue): RedirectResponse
     {
-        $parameters = $auto ? ['slug' => $slug, 'auto' => 1] : ['slug' => $slug];
+        $novel = $result['novel'];
+        if ($result['status'] === NovelGeneratorService::STATUS_BUSY) {
+            $novel->refresh();
+        }
 
-        return to_route('back-office.novels.edit', $parameters)->with('flash_message', [
-            'message' => $message,
-            'status'  => $status,
-        ]);
+        $state = $this->novelGenerationStateService->state($novel);
+        $flash = [
+            'message' => $state['isFailed'] ? ($state['error'] ?? $result['message']) : $result['message'],
+            'status' => $this->flashStatus($result['status']),
+        ];
+
+        if ($state['isComplete']) {
+            return to_route('back-office.novels.index')->with('flash_message', $flash);
+        }
+
+        $parameters = ['slug' => $novel->slug];
+
+        if ($autoContinue && $result['status'] === NovelGeneratorService::STATUS_SUCCESS && ! $state['isFailed'] && ! $state['isStopped']) {
+            $parameters['auto'] = 1;
+        }
+
+        return to_route('back-office.novels.edit', $parameters)->with('flash_message', $flash);
     }
 }

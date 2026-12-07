@@ -20,21 +20,17 @@ class NovelService
 
     public function new(): Novel
     {
-        return new Novel();
+        return new Novel;
     }
 
     public function find(string $slug): Novel
     {
         return Novel::with([
-            'language',
-            'novelType',
-            'audience',
-            'genres',
             'aiBrain',
 
             'createdBy',
 
-            'activityLogs' => fn($query) => $query->latest()->limit(10),
+            'activityLogs' => fn ($query) => $query->latest()->limit(10),
             'activityLogs.causer',
 
             'latestActivityLog',
@@ -61,7 +57,7 @@ class NovelService
         }
 
         if ($request->filled('search')) {
-            $search     = $request->input('search');
+            $search = $request->input('search');
             $likeSearch = "%{$search}%";
 
             $query->whereAny([
@@ -70,16 +66,10 @@ class NovelService
             ], 'like', $likeSearch);
         }
 
-        if ($request->filled('genre_id')) {
-            $query->whereHas(
-                'genres',
-                fn($query) => $query->where('genres.id', $request->input('genre_id'))
-            );
-        }
-
         if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
         }
+
         return $query->orderByDesc('id')
             ->paginate($perPage)
             ->appends($request->all());
@@ -87,7 +77,9 @@ class NovelService
 
     public function createFromGenerationRequest(NovelGenerationRequest $request): array
     {
-        return $this->novelGeneratorService->createNovel($request);
+        $generationRequest = NovelGenerationRequest::create($request->url(), 'POST', $request->validated());
+
+        return $this->novelGeneratorService->createNovel($generationRequest);
     }
 
     public function generate(Novel $novel): array
@@ -109,7 +101,7 @@ class NovelService
             });
 
             return [
-                'status'  => 'success',
+                'status' => 'success',
                 'message' => 'Novel deleted successfully.',
             ];
         } catch (Exception $exception) {
@@ -119,7 +111,7 @@ class NovelService
             ]);
 
             return [
-                'status'  => 'error',
+                'status' => 'error',
                 'message' => 'Failed to delete novel. Please try again.',
             ];
         }

@@ -2,24 +2,25 @@
 
 namespace Tests\Feature;
 
+use App\Enums\NovelGenerationStage;
 use App\Helpers\AiPromptGeneratorHelper;
 use App\Helpers\SeederHelper;
 use App\Models\AiPrompt;
-use App\Models\NovelGeneratorStep;
 use App\Models\User;
+use Database\Seeders\AiPromptSeeder;
 use Database\Seeders\AiPromptSyncSeeder;
-use Database\Seeders\NovelGeneratorStepSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Tests\Concerns\UsesNovelFixtures;
 use Tests\TestCase;
 
 class AiPromptSyncSeederTest extends TestCase
 {
-    use RefreshDatabase;
+    use UsesNovelFixtures;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->setUpNovelFixtures();
 
         User::factory()->create(['is_super_admin' => true]);
     }
@@ -32,9 +33,24 @@ class AiPromptSyncSeederTest extends TestCase
 
         $this->assertDatabaseHas('ai_prompts', [
             'name' => AiPromptGeneratorHelper::AI_PROMPT_NAME_PLAN_CHAPTER,
-            'step_number' => 2,
+            'code' => 'PlanChapter',
             'prompt' => AiPromptGeneratorHelper::planChapterPrompt(),
         ]);
+    }
+
+    public function test_initial_seeding_can_repeat_without_replacing_existing_prompts(): void
+    {
+        $this->seed(AiPromptSeeder::class);
+        $foundation = AiPrompt::query()->where('code', 'Foundation')->sole();
+        $foundation->update(['prompt' => 'Operator-owned Foundation prompt']);
+
+        $this->seed(AiPromptSeeder::class);
+
+        $this->assertSame('Operator-owned Foundation prompt', $foundation->refresh()->prompt);
+        $this->assertSame(
+            ['ChapterContent', 'Foundation', 'PlanChapter'],
+            AiPrompt::query()->orderBy('code')->pluck('code')->all(),
+        );
     }
 
     public function test_the_stored_code_stays_derived_from_the_prompt_name(): void
@@ -65,7 +81,7 @@ class AiPromptSyncSeederTest extends TestCase
         );
     }
 
-    public function test_it_preserves_ids_so_step_links_survive(): void
+    public function test_it_preserves_prompt_ids(): void
     {
         $this->seed(AiPromptSyncSeeder::class);
 
@@ -76,20 +92,6 @@ class AiPromptSyncSeederTest extends TestCase
         $this->assertSame($before, AiPrompt::query()->pluck('id', 'name')->all());
     }
 
-    public function test_it_keeps_existing_step_links_intact(): void
-    {
-        $this->seed(AiPromptSyncSeeder::class);
-        $this->seed(NovelGeneratorStepSeeder::class);
-
-        $this->assertSame(3, NovelGeneratorStep::query()->count());
-
-        $links = NovelGeneratorStep::query()->pluck('ai_prompt_id', 'name')->all();
-
-        $this->seed(AiPromptSyncSeeder::class);
-
-        $this->assertSame($links, NovelGeneratorStep::query()->pluck('ai_prompt_id', 'name')->all());
-    }
-
     public function test_it_does_not_delete_prompts_that_are_not_in_the_helper(): void
     {
         $this->seed(AiPromptSyncSeeder::class);
@@ -98,7 +100,6 @@ class AiPromptSyncSeederTest extends TestCase
             'name' => 'Custom Operator Prompt',
             'code' => 'CustomOperatorPrompt',
             'prompt' => 'hand written',
-            'step_number' => 99,
         ]);
 
         $this->seed(AiPromptSyncSeeder::class);
@@ -118,40 +119,21 @@ class AiPromptSyncSeederTest extends TestCase
         }
     }
 
-    public function test_the_generator_steps_are_seeded_in_pipeline_order(): void
+    public function test_the_code_owned_stages_follow_pipeline_order(): void
     {
-        $this->seed(AiPromptSyncSeeder::class);
-        $this->seed(NovelGeneratorStepSeeder::class);
-
-        $steps = NovelGeneratorStep::query()->orderBy('id')->get();
-
         $this->assertSame(
-            [
-                AiPromptGeneratorHelper::AI_PROMPT_NAME_FOUNDATION,
-                AiPromptGeneratorHelper::AI_PROMPT_NAME_PLAN_CHAPTER,
-                AiPromptGeneratorHelper::AI_PROMPT_NAME_CHAPTER_CONTENT,
-            ],
-            $steps->pluck('name')->all(),
+            ['foundation', 'plan', 'chapters', 'complete'],
+            array_column(NovelGenerationStage::cases(), 'value'),
         );
-
-        $this->assertNull($steps[0]->depend_on_step_ids);
-        $this->assertSame([$steps[0]->id], $steps[1]->depend_on_step_ids);
-        $this->assertSame([$steps[0]->id, $steps[1]->id], $steps[2]->depend_on_step_ids);
-
-        $this->assertSame($steps[0]->id, $steps[1]->previous_step_id);
-        $this->assertSame($steps[1]->id, $steps[2]->previous_step_id);
-        $this->assertNull($steps[2]->next_step_id);
-
-        foreach ($steps as $step) {
-            $this->assertSame($step->name, $step->aiPrompt?->name);
-        }
     }
 
-    public function test_the_seeded_step_names_match_the_helper_prompts(): void
+    public function test_the_seeded_prompt_codes_match_the_helper(): void
     {
-        $stepNames = SeederHelper::novelGeneratorSteps()->pluck('name')->all();
-        $promptNames = SeederHelper::aiPrompts()->pluck('name')->all();
+        $this->seed(AiPromptSyncSeeder::class);
 
-        $this->assertSame($promptNames, $stepNames);
+        $this->assertEqualsCanonicalizing(
+            SeederHelper::aiPrompts()->pluck('code')->all(),
+            AiPrompt::query()->pluck('code')->all(),
+        );
     }
 }

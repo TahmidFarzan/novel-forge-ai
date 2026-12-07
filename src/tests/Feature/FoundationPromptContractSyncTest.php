@@ -28,6 +28,13 @@ class FoundationPromptContractSyncTest extends TestCase
         $this->assertArrayHasKey('chapter_plan', $skeleton);
     }
 
+    public function test_the_chapter_content_prompt_contains_its_output_key(): void
+    {
+        $skeleton = self::skeletonOf(AiPromptGeneratorHelper::AI_PROMPT_NAME_CHAPTER_CONTENT);
+
+        $this->assertArrayHasKey('chapter_content', $skeleton);
+    }
+
     public function test_the_prompts_guide_the_ai_to_return_only_json(): void
     {
         foreach ([
@@ -35,8 +42,8 @@ class FoundationPromptContractSyncTest extends TestCase
             AiPromptGeneratorHelper::planChapterPrompt(),
             AiPromptGeneratorHelper::chapterContentPrompt(),
         ] as $prompt) {
-            $this->assertStringContainsString('Return ONLY valid JSON.', $prompt);
-            $this->assertMatchesRegularExpression('/valid json only/i', $prompt);
+            $this->assertStringContainsString(AiPromptGeneratorHelper::jsonOutputContract(), $prompt);
+            $this->assertStringContainsString('Return only the raw JSON object', $prompt);
         }
     }
 

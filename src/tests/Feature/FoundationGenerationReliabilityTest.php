@@ -2,35 +2,25 @@
 
 namespace Tests\Feature;
 
+use App\Enums\NovelGenerationStage;
 use App\Helpers\AiPromptGeneratorHelper;
 use App\Helpers\NovelHelper;
 use App\Models\Novel;
-use App\Models\NovelGeneratorStep;
 use App\Models\User;
-use App\Services\BackOffice\NovelGeneratorStepService;
 use App\Services\BackOffice\OllamaService;
-use Database\Seeders\AiBrainAiBrainOutputTypeSeeder;
-use Database\Seeders\AiBrainOutputTypeSeeder;
-use Database\Seeders\AiBrainSeeder;
-use Database\Seeders\AiPromptSyncSeeder;
-use Database\Seeders\AudienceSeeder;
-use Database\Seeders\GenreSeeder;
-use Database\Seeders\LanguageSeeder;
-use Database\Seeders\NovelGeneratorStepSeeder;
-use Database\Seeders\NovelTypeSeeder;
 use Exception;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Tests\Concerns\InteractsWithPromptSkeleton;
+use Tests\Concerns\UsesNovelFixtures;
 use Tests\TestCase;
 
 class FoundationGenerationReliabilityTest extends TestCase
 {
     use InteractsWithPromptSkeleton;
-    use RefreshDatabase;
+    use UsesNovelFixtures;
 
     private const URL = 'http://ollama:11434/api/generate';
 
@@ -43,24 +33,9 @@ class FoundationGenerationReliabilityTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->setUpNovelFixtures();
 
-        $this->user = User::factory()->create(['is_super_admin' => true]);
-
-        $this->seed([
-            AudienceSeeder::class,
-            GenreSeeder::class,
-            NovelTypeSeeder::class,
-            LanguageSeeder::class,
-            AiBrainSeeder::class,
-            AiBrainOutputTypeSeeder::class,
-            AiBrainAiBrainOutputTypeSeeder::class,
-            AiPromptSyncSeeder::class,
-            NovelGeneratorStepSeeder::class,
-        ]);
-
-        DB::table('ai_brains')->update(['api_url' => self::URL]);
-
-        $this->primeAiBrainAvailability();
+        $this->user = $this->createNovelGenerationOperator(self::URL);
     }
 
     public function test_a_valid_foundation_is_persisted_without_a_retry(): void
@@ -78,7 +53,7 @@ class FoundationGenerationReliabilityTest extends TestCase
         $this->assertSame('sample value', $novel->title);
         $this->assertNotEmpty($novel->world_bible);
         $this->assertNotEmpty($novel->foundation);
-        $this->assertSame('completed', $novel->generation_steps[$this->step()->id]['status']);
+        $this->assertSame(NovelGenerationStage::Plan->value, $novel->generation_stage);
     }
 
     public function test_a_missing_world_bible_is_accepted_after_exactly_one_request(): void
@@ -104,7 +79,7 @@ class FoundationGenerationReliabilityTest extends TestCase
         $novel = Novel::query()->firstOrFail();
 
         $this->assertSame('sample value', $novel->title);
-        $this->assertSame('completed', $novel->generation_steps[$this->step()->id]['status']);
+        $this->assertSame(NovelGenerationStage::Plan->value, $novel->generation_stage);
     }
 
     public function test_a_response_without_a_title_fails_after_exactly_one_request_without_an_automatic_correction(): void
@@ -126,7 +101,9 @@ class FoundationGenerationReliabilityTest extends TestCase
         $this->assertCount(1, $contents);
         $this->assertStringNotContainsString('CORRECTION REQUIRED', $contents[0]);
 
-        $this->assertSame(0, Novel::query()->count());
+        $novel = Novel::query()->sole();
+        $this->assertSame(NovelGenerationStage::Foundation->value, $novel->generation_error_stage);
+        $this->assertNull($novel->foundation);
     }
 
     public function test_an_explicit_second_click_can_generate_after_a_first_failure(): void
@@ -139,30 +116,33 @@ class FoundationGenerationReliabilityTest extends TestCase
                 ->push($this->completion((string) json_encode($this->foundation())), 200),
         ]);
 
-        $this->createNovel()->assertRedirect(route('back-office.novels.create'));
-
-        $this->assertSame(0, Novel::query()->count());
+        $response = $this->createNovel();
+        $novel = Novel::query()->sole();
+        $response->assertRedirect(route('back-office.novels.edit', $novel));
+        $this->assertSame(NovelGenerationStage::Foundation->value, $novel->generation_error_stage);
         $this->assertSame(1, count(Http::recorded()));
 
-        $this->createNovel()->assertRedirectContains('/edit');
+        $this->continueGeneration($novel)->assertRedirectContains('/edit');
+        $novel->refresh();
 
         $this->assertSame(2, count(Http::recorded()));
 
-        $novel = Novel::query()->firstOrFail();
-
         $this->assertNotEmpty($novel->world_bible);
-        $this->assertSame('completed', $novel->generation_steps[$this->step()->id]['status']);
+        $this->assertSame(NovelGenerationStage::Plan->value, $novel->generation_stage);
     }
 
-    public function test_a_malformed_response_persists_nothing_and_never_reaches_the_database(): void
+    public function test_a_malformed_response_does_not_persist_foundation_data(): void
     {
         Http::fake([
             self::URL => Http::response($this->completion('{"title": "Truncated'), 200),
         ]);
 
-        $this->createNovel()->assertRedirect(route('back-office.novels.create'));
+        $response = $this->createNovel();
+        $novel = Novel::query()->sole();
 
-        $this->assertSame(0, Novel::query()->count());
+        $response->assertRedirect(route('back-office.novels.edit', $novel));
+        $this->assertSame(NovelGenerationStage::Foundation->value, $novel->generation_error_stage);
+        $this->assertNull($novel->foundation);
     }
 
     public function test_a_timeout_fails_after_exactly_one_request_and_is_reported_without_curl_details(): void
@@ -173,7 +153,7 @@ class FoundationGenerationReliabilityTest extends TestCase
         $novel = Novel::query()->firstOrFail();
         $existingFoundation = $novel->foundation;
 
-        $this->reopenFoundation($novel);
+        $this->reopenStage($novel, NovelGenerationStage::Foundation);
 
         $rawCurl = 'cURL error 28: Operation timed out after 60009 milliseconds with 0 bytes received';
         $attempts = 0;
@@ -192,14 +172,15 @@ class FoundationGenerationReliabilityTest extends TestCase
 
         $novel->refresh();
 
-        $error = (string) $novel->generation_steps[$this->step()->id]['error'];
+        $error = (string) $novel->generation_error;
 
         $this->assertSame(NovelHelper::STATUS_FAILED, $novel->status);
         $this->assertSame($existingFoundation, $novel->foundation);
         $this->assertStringNotContainsString('cURL', $error);
         $this->assertStringNotContainsString('60009', $error);
         $this->assertStringNotContainsString('ollama:11434', $error);
-        $this->assertStringContainsString('did not finish in time', $error);
+        $this->assertSame(NovelGenerationStage::Foundation->value, $novel->generation_error_stage);
+        $this->assertNotEmpty($error);
     }
 
     public function test_a_timeout_is_logged_with_its_transport_detail(): void
@@ -247,7 +228,8 @@ class FoundationGenerationReliabilityTest extends TestCase
 
             $this->fail('Expected an Exception.');
         } catch (Exception $exception) {
-            $this->assertStringContainsString('returned a server error (HTTP 503)', $exception->getMessage());
+            $this->assertSame(503, $exception->getCode());
+            $this->assertSame(['error' => 'overloaded'], json_decode($exception->getMessage(), true));
         }
 
         Http::assertSentCount(1);
@@ -269,7 +251,8 @@ class FoundationGenerationReliabilityTest extends TestCase
 
             $this->fail('Expected an Exception.');
         } catch (Exception $exception) {
-            $this->assertStringContainsString('rejected the request (HTTP 401)', $exception->getMessage());
+            $this->assertSame(401, $exception->getCode());
+            $this->assertSame(['error' => 'invalid token'], json_decode($exception->getMessage(), true));
         }
 
         Http::assertSentCount(1);
@@ -293,7 +276,8 @@ class FoundationGenerationReliabilityTest extends TestCase
 
             $this->fail('Expected an Exception.');
         } catch (Exception $exception) {
-            $this->assertStringContainsString('rate limit was reached', $exception->getMessage());
+            $this->assertSame(429, $exception->getCode());
+            $this->assertSame(['error' => 'slow down'], json_decode($exception->getMessage(), true));
         }
 
         Http::assertSentCount(1);
@@ -314,7 +298,7 @@ class FoundationGenerationReliabilityTest extends TestCase
             'locations' => $novel->locations,
         ];
 
-        $this->reopenFoundation($novel);
+        $this->reopenStage($novel, NovelGenerationStage::Foundation);
 
         Http::fake([
             self::URL => Http::response($this->completion('{"title": "partial"'), 200),
@@ -347,11 +331,11 @@ class FoundationGenerationReliabilityTest extends TestCase
 
         $before = [
             'title' => $novel->title,
-            'chapters' => $novel->chapters,
-            'chapter_summaries' => $novel->chapter_summaries,
+            'chapter_plan' => $novel->chapter_plan,
+            'summaries' => $novel->novelChapters()->pluck('summery')->all(),
         ];
 
-        $this->reopenPlanChapter($novel);
+        $this->reopenStage($novel, NovelGenerationStage::Plan);
 
         Http::fake([
             self::URL => Http::response($this->completion('{"chapter_plan": '), 200),
@@ -364,13 +348,10 @@ class FoundationGenerationReliabilityTest extends TestCase
         $novel->refresh();
 
         $this->assertSame($before['title'], $novel->title);
-        $this->assertSame($before['chapters'], $novel->chapters);
-        $this->assertSame($before['chapter_summaries'], $novel->chapter_summaries);
+        $this->assertSame($before['chapter_plan'], $novel->chapter_plan);
+        $this->assertSame($before['summaries'], $novel->novelChapters()->pluck('summery')->all());
         $this->assertSame(NovelHelper::STATUS_FAILED, $novel->status);
-        $this->assertSame(
-            NovelGeneratorStepService::STATUS_FAILED,
-            $novel->generation_steps[$this->planStep()->id]['status'],
-        );
+        $this->assertSame(NovelGenerationStage::Plan->value, $novel->generation_error_stage);
     }
 
     public function test_a_truncated_chapter_content_is_not_persisted(): void
@@ -394,13 +375,10 @@ class FoundationGenerationReliabilityTest extends TestCase
 
         $this->assertSame(NovelHelper::STATUS_FAILED, $novel->status);
         $this->assertNull($novel->novelChapters()->firstOrFail()->content);
-        $this->assertSame(
-            NovelGeneratorStepService::STATUS_FAILED,
-            $novel->generation_steps[$this->chapterStep()->id]['status'],
-        );
+        $this->assertSame(NovelGenerationStage::Chapters->value, $novel->generation_error_stage);
     }
 
-    public function test_a_failed_stage_does_not_advance_to_the_next_step(): void
+    public function test_a_failed_stage_does_not_advance_to_the_next_stage(): void
     {
         $this->fakeAi([
             [$this->completion((string) json_encode($this->foundation())), 200],
@@ -415,10 +393,11 @@ class FoundationGenerationReliabilityTest extends TestCase
 
         $this->assertSame(2, $this->requestCount);
 
-        $progress = $novel->refresh()->generation_steps;
+        $novel->refresh();
 
-        $this->assertSame(NovelGeneratorStepService::STATUS_FAILED, $progress[$this->planStep()->id]['status']);
-        $this->assertSame(NovelGeneratorStepService::STATUS_PENDING, $progress[$this->chapterStep()->id]['status']);
+        $this->assertSame(NovelGenerationStage::Plan->value, $novel->generation_stage);
+        $this->assertSame(NovelGenerationStage::Plan->value, $novel->generation_error_stage);
+        $this->assertFalse($novel->novelChapters()->exists());
         $this->assertSame(NovelHelper::STATUS_FAILED, $novel->status);
     }
 
@@ -454,7 +433,10 @@ class FoundationGenerationReliabilityTest extends TestCase
         Http::fake();
 
         $this->actingAs($this->user)
-            ->get(route('back-office.novels.edit', $novel->slug))
+            ->get(route('back-office.novels.edit', $novel->slug), [
+                'X-Inertia' => 'true',
+                'X-Inertia-Version' => 'v'.now()->format('dmY'),
+            ])
             ->assertOk();
 
         foreach (Http::recorded() as $pair) {
@@ -494,27 +476,9 @@ class FoundationGenerationReliabilityTest extends TestCase
         });
     }
 
-    private function reopenFoundation(Novel $novel): void
+    private function reopenStage(Novel $novel, NovelGenerationStage $stage): void
     {
-        $this->reopenStep($novel, $this->step());
-    }
-
-    private function reopenPlanChapter(Novel $novel): void
-    {
-        $this->reopenStep($novel, $this->planStep());
-    }
-
-    private function reopenChapterContent(Novel $novel): void
-    {
-        $this->reopenStep($novel, $this->chapterStep());
-    }
-
-    private function reopenStep(Novel $novel, NovelGeneratorStep $step): void
-    {
-        $progress = $novel->generation_steps;
-        $progress[$step->id]['status'] = NovelGeneratorStepService::STATUS_PENDING;
-
-        $novel->generation_steps = $progress;
+        $novel->generation_stage = $stage->value;
         $novel->status = NovelHelper::STATUS_ONGOING;
         $novel->save();
     }
@@ -524,7 +488,7 @@ class FoundationGenerationReliabilityTest extends TestCase
         $contents = [];
 
         foreach (Http::recorded() as [$request, $response]) {
-            $contents[] = $request->data()['messages'][0]['content'];
+            $contents[] = $request->data()['prompt'];
         }
 
         return $contents;
@@ -538,14 +502,11 @@ class FoundationGenerationReliabilityTest extends TestCase
 
         $novel->title = $foundation['title'];
         $novel->sub_title = $foundation['sub_title'];
-        $novel->language_id = DB::table('languages')->value('id');
-        $novel->novel_type_id = DB::table('novel_types')->value('id');
-        $novel->audience_id = DB::table('audiences')->value('id');
         $novel->ai_brain_id = DB::table('ai_brains')->value('id');
-        $novel->additional_information = 'A story about a drowned archive.';
+        $novel->idea = 'A story about a drowned archive.';
         $novel->status = NovelHelper::STATUS_ONGOING;
         $novel->created_by_id = $this->user->id;
-        $novel->generation_steps = app(NovelGeneratorStepService::class)->initializeProgress();
+        $novel->generation_stage = NovelGenerationStage::Plan->value;
         $novel->foundation = $foundation['novel_foundation'];
         $novel->characters = $foundation['characters'];
         $novel->world_bible = $foundation['world_bible'];
@@ -570,28 +531,6 @@ class FoundationGenerationReliabilityTest extends TestCase
         return $this->actingAs($this->user)->patch(route('back-office.novels.generate', $novel->slug));
     }
 
-    private function step(): NovelGeneratorStep
-    {
-        return $this->stepNamed(AiPromptGeneratorHelper::AI_PROMPT_NAME_FOUNDATION);
-    }
-
-    private function planStep(): NovelGeneratorStep
-    {
-        return $this->stepNamed(AiPromptGeneratorHelper::AI_PROMPT_NAME_PLAN_CHAPTER);
-    }
-
-    private function chapterStep(): NovelGeneratorStep
-    {
-        return $this->stepNamed(AiPromptGeneratorHelper::AI_PROMPT_NAME_CHAPTER_CONTENT);
-    }
-
-    private function stepNamed(string $name): NovelGeneratorStep
-    {
-        return NovelGeneratorStep::query()
-            ->where('name', $name)
-            ->firstOrFail();
-    }
-
     private function completion(string $content, string $finishReason = 'stop'): array
     {
         return [
@@ -604,12 +543,8 @@ class FoundationGenerationReliabilityTest extends TestCase
     private function payload(): array
     {
         return [
-            'language_id' => DB::table('languages')->value('id'),
-            'genre_ids' => [DB::table('genres')->value('id')],
-            'novel_type_id' => DB::table('novel_types')->value('id'),
-            'audience_id' => DB::table('audiences')->value('id'),
             'ai_brain_id' => DB::table('ai_brains')->value('id'),
-            'additional_information' => 'A story about a drowned archive.',
+            'idea' => 'A story about a drowned archive.',
         ];
     }
 

@@ -19,9 +19,8 @@ class AiPromptSyncSeeder extends Seeder
 
             $attributes = [
                 'name' => $source->name,
+                'code' => $source->code,
                 'prompt' => $source->prompt,
-                'step_number' => $source->step_number,
-                'depend_on_prompt_ids' => $source->depend_on_prompt_ids,
             ];
 
             if (! $existing) {

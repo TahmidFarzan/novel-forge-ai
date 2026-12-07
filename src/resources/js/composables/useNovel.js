@@ -7,21 +7,89 @@ export const statuses = {
     Complete: 'Complete',
 }
 
-export const stepStatuses = {
-    pending: 'pending',
-    inProgress: 'in_progress',
-    completed: 'completed',
-    failed: 'failed',
-}
+export const generationStages = [
+    { key: "foundation", label: "Foundation", description: "Create the story foundation, characters, and world." },
+    { key: "plan", label: "Story Planning", description: "Develop the story structure and chapter plans." },
+    { key: "chapters", label: "Chapter Writing", description: "Write the novel chapter by chapter." },
+    { key: "complete", label: "Complete", description: "Verify the chapter output and finish the novel." },
+];
 
-export const stepNames = {
-    foundation: "Foundation",
-    planChapter: "Plan Chapter",
-    chapterContent: "Chapter Content",
-}
+export const currentGenerationStage = (state) =>
+    generationStages.find(({ key }) => key === state?.stage) ?? generationStages[0];
+
+export const generationStageLabel = (stage) =>
+    generationStages.find(({ key }) => key === stage)?.label;
+
+export const isGenerationFailed = (state) =>
+    state?.status === statuses.Failed || state?.isFailed === true;
+
+export const isGenerationStopped = (state) =>
+    state?.status === statuses.Stopped || state?.isStopped === true;
+
+export const isGenerationComplete = (state) =>
+    state?.stage === "complete" &&
+    (state.status === statuses.Complete || state.isComplete === true) &&
+    !isGenerationFailed(state) &&
+    !isGenerationStopped(state);
+
+export const generationStageStatus = (state, stage, isRunning = false) => {
+    const current = currentGenerationStage(state).key;
+    const stageIndex = generationStages.findIndex(({ key }) => key === stage);
+    const currentIndex = generationStages.findIndex(({ key }) => key === current);
+
+    if (isGenerationComplete(state)) return "completed";
+    if (isGenerationFailed(state) && stage === (state.errorStage ?? current)) return "failed";
+    if (stageIndex < currentIndex) return "completed";
+    if (stage !== current) return "pending";
+    if (isGenerationStopped(state)) return "stopped";
+    if (isRunning || state?.status === statuses.Ongoing) return "inProgress";
+
+    return "pending";
+};
+
+const chapterCount = (value) => Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+
+export const chapterProgress = (state) => {
+    const total = chapterCount(state?.chapters?.total);
+    const completed = Math.min(total, chapterCount(state?.chapters?.completed));
+
+    return {
+        total,
+        completed,
+        percent: total === 0 ? 0 : Math.round(100 * completed / total),
+    };
+};
+
+export const generationProgress = (state) => {
+    if (isGenerationComplete(state)) return 100;
+
+    switch (currentGenerationStage(state).key) {
+        case "plan":
+            return 25;
+        case "chapters": {
+            const { total, completed } = chapterProgress(state);
+
+            return total === 0 ? 75 : 50 + Math.round(50 * completed / total);
+        }
+        case "complete":
+            return 100;
+        default:
+            return 0;
+    }
+};
+
+export const canAutoGenerate = (state, isRequestRunning = false) =>
+    !isRequestRunning &&
+    generationStages.some(({ key }) => key === state?.stage) &&
+    [statuses.Pending, statuses.Ongoing].includes(state.status) &&
+    !isGenerationComplete(state) &&
+    !isGenerationFailed(state) &&
+    !isGenerationStopped(state);
+
+export const novelChapters = (novel) => novel?.novel_chapters ?? novel?.novelChapters ?? [];
 
 export const novelStageSections = {
-    [stepNames.foundation]: [
+    foundation: [
         { key: "foundation", label: "Foundation" },
         { key: "characters", label: "Characters" },
         { key: "world_bible", label: "World Bible" },
@@ -31,7 +99,7 @@ export const novelStageSections = {
         { key: "systems", label: "Systems" },
         { key: "timeline", label: "Timeline" },
     ],
-    [stepNames.planChapter]: [
+    plan: [
         { key: "story_structure", label: "Story Structure" },
         { key: "twists_and_foreshadowing", label: "Twists and Foreshadowing" },
         { key: "scene_plans", label: "Scene Plans" },
@@ -39,7 +107,7 @@ export const novelStageSections = {
         { key: "chapter_plan", label: "Chapter Plan" },
         { key: "page_plan", label: "Page Plan" },
     ],
-    [stepNames.chapterContent]: [],
+    chapters: [],
 }
 
 export const hasData = (value) => {
@@ -63,21 +131,21 @@ export const hasData = (value) => {
 };
 
 export const hasChapterContent = (novel) =>
-    (novel?.novelChapters ?? []).some((chapter) => hasData(chapter?.content));
+    novelChapters(novel).some((chapter) => hasData(chapter?.content));
 
 const hasStageSections = (stageName, novel) =>
     (novelStageSections[stageName] ?? []).some((section) => hasData(novel?.[section.key]));
 
 export const hasStageData = (stageName, novel) => {
     switch (stageName) {
-        case stepNames.foundation:
+        case "foundation":
             return hasStageSections(stageName, novel);
-        case stepNames.planChapter:
+        case "plan":
             return hasStageSections(stageName, novel);
-        case stepNames.chapterContent:
+        case "chapters":
             return hasChapterContent(novel);
         default:
-            return true;
+            return false;
     }
 };
 
@@ -86,40 +154,13 @@ export const novelStageSectionData = (stageName, novel) =>
         .map((section) => ({ ...section, data: novel?.[section.key] }))
         .filter((section) => hasData(section.data));
 
-export const novelTabs = (novel, steps = []) =>
-    steps.map((step) => ({
-        key: `step-${step.id}`,
-        stepId: step.id,
-        name: step.name,
-        label: step.name,
-        enabled: hasStageData(step.name, novel),
+export const novelTabs = (novel, state) =>
+    generationStages.slice(0, -1).map(({ key, label }) => ({
+        key,
+        label,
+        enabled: hasStageData(key, novel) || (
+            key === "chapters" &&
+            ["chapters", "complete"].includes(state?.stage) &&
+            novelChapters(novel).length > 0
+        ),
     }));
-
-export const emptyGenerationState = () => ({
-    status: statuses.Draft,
-    steps: [],
-    latest_completed_step: null,
-    next_step: null,
-    failed_step: null,
-    completed_count: 0,
-    total_count: 0,
-    is_complete: false,
-});
-
-export const stepStateOf = (state, stepId) =>
-    state?.steps?.find((step) => step.id === stepId)?.status ?? stepStatuses.pending;
-
-export const stepById = (state, stepId) =>
-    state?.steps?.find((step) => step.id === stepId) ?? null;
-
-export const canAutoGenerate = (state) => {
-    if (!state) {
-        return false;
-    }
-
-    if (state.is_complete) {
-        return false;
-    }
-
-    return state.next_step !== null;
-};

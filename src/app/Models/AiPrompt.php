@@ -4,8 +4,8 @@ namespace App\Models;
 
 use App\Observers\AiPromptObserver;
 use App\Policies\AiPromptPolicy;
-use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Attributes\Table;
 use Illuminate\Database\Eloquent\Attributes\UsePolicy;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -22,24 +22,22 @@ use Spatie\Sluggable\SlugOptions;
 
 #[Table('ai_prompts')]
 #[Fillable([
-        'name','code' ,'prompt', 'slug', 'step_number', 'depend_on_prompt_ids',
-        'created_by_id',
-    ])]
+    'name', 'code', 'prompt', 'slug',
+    'created_by_id',
+])]
 #[UsePolicy(AiPromptPolicy::class)]
 #[ObservedBy([AiPromptObserver::class])]
 class AiPrompt extends Model
 {
-    use HasFactory, LogsActivity, HasSlug;
+    use HasFactory, HasSlug, LogsActivity;
 
     protected $appends = [];
 
     protected function casts(): array
     {
         return [
-            'step_number'          => 'integer',
-            'depend_on_prompt_ids' => 'array',
-            'created_at'           => 'datetime',
-            'updated_at'           => 'datetime',
+            'created_at' => 'datetime',
+            'updated_at' => 'datetime',
         ];
     }
 
@@ -50,7 +48,7 @@ class AiPrompt extends Model
                 'name', 'prompt', 'slug',
             ])
             ->useLogName('Ai Prompt')
-            ->setDescriptionForEvent(fn(string $eventName) => "The record has been {$eventName}.")
+            ->setDescriptionForEvent(fn (string $eventName) => "The record has been {$eventName}.")
             ->logOnlyDirty()
             ->logExcept([
                 'id',
@@ -64,10 +62,10 @@ class AiPrompt extends Model
     {
         return SlugOptions::create()
             ->saveSlugsTo('slug')
-            ->generateSlugsFrom("name")
+            ->generateSlugsFrom('name')
             ->doNotGenerateSlugsOnUpdate()
             ->slugsShouldBeNoLongerThan(255)
-            ->usingSuffixGenerator(fn() => Str::lower(Str::random(5)));
+            ->usingSuffixGenerator(fn () => Str::lower(Str::random(5)));
     }
 
     public function getRouteKeyName(): string

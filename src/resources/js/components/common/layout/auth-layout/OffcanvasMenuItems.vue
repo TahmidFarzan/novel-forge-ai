@@ -18,7 +18,6 @@ import {
     faTableColumns,
     faFileLines,
     faClipboardList,
-    faLanguage,
     faBook,
     faShapes,
 } from "@fortawesome/free-solid-svg-icons";
@@ -36,23 +35,17 @@ library.add(
     faTableColumns,
     faFileLines,
     faClipboardList,
-    faLanguage,
     faBook,
     faShapes
 );
 
 import {
     canAccessUser,
-    canAccessGenre,
-    canAccessAudience,
-    canAccessNovelType,
-    canAccessLanguage,
     canAccessAiBrain,
     canAccessKdpLayout,
     canAccessDocumentStyle,
     canAccessAiPrompt,
     canAccessAiBrainOutputType,
-    canAccessNovelGeneratorStep,
 } from "@/composables/useUserPermissions";
 
 const { authUser } = defineProps({
@@ -76,8 +69,8 @@ const subMenus = ref({
 
 const routeMap = {
     UserManagement: ["/back-office/users/*"],
-    AiAttributes: ["/back-office/ai-brains/*", "/back-office/ai-brain-output-types/*", "/back-office/novel-generator-steps/*"],
-    NovelAttributes: ["/back-office/genres/*", "/back-office/audiences/*", "/back-office/novel-types/*", "/back-office/languages/*", "/back-office/kdp-layouts/*"],
+    AiAttributes: ["/back-office/ai-brains/*", "/back-office/ai-prompts/*", "/back-office/ai-brain-output-types/*"],
+    NovelAttributes: ["/back-office/kdp-layouts/*"],
     Configuration: ["/back-office/document-styles/*"],
     Reports: ["/reports/*"],
 };
@@ -88,22 +81,6 @@ const canAccessUserComputed = computed(() => {
 
 const canAccessAiBrainComputed = computed(() => {
     return canAccessAiBrain(authUser);
-});
-
-const canAccessGenreComputed = computed(() => {
-    return canAccessGenre(authUser);
-});
-
-const canAccessAudienceComputed = computed(() => {
-    return canAccessAudience(authUser);
-});
-
-const canAccessNovelTypeComputed = computed(() => {
-    return canAccessNovelType(authUser);
-});
-
-const canAccessLanguageComputed = computed(() => {
-    return canAccessLanguage(authUser);
 });
 
 const canAccessKdpLayoutComputed = computed(() => {
@@ -120,10 +97,6 @@ const canAccessAiPromptComputed = computed(() => {
 
 const canAccessAiBrainOutputTypeComputed = computed(() => {
     return canAccessAiBrainOutputType(authUser);
-});
-
-const canAccessNovelGeneratorStepComputed = computed(() => {
-    return canAccessNovelGeneratorStep(authUser);
 });
 
 const toggleShowSubMenu = (key) => {
@@ -189,7 +162,7 @@ const isSubMenuVisible = (key) => {
         <a
             :href="route('back-office.novels.index')"
             class="flex items-center gap-3 rounded-lg px-3 py-2 font-medium text-[var(--ink-soft)] transition-colors duration-150 hover:bg-[var(--primary-soft)] hover:text-[var(--primary-strong)]"
-            :class="isCurrentPage('/back-office/novel/*') ? 'bg-[var(--primary-soft)] font-semibold text-[var(--primary-strong)]' : ''"
+            :class="isCurrentPage('/back-office/novels/*') ? 'bg-[var(--primary-soft)] font-semibold text-[var(--primary-strong)]' : ''"
         >
             <FontAwesomeIcon icon="book" />
             Novels
@@ -222,46 +195,6 @@ const isSubMenuVisible = (key) => {
                 v-if="isSubMenuVisible('NovelAttributes')"
                 class="ml-2 flex flex-col space-y-1 overflow-hidden border-l border-[var(--border)] pl-2"
             >
-                <a
-                    v-if="canAccessGenreComputed"
-                    :href="route('back-office.genres.index')"
-                    class="flex items-center gap-3 rounded-lg px-3 py-2 font-medium text-[var(--ink-soft)] transition-colors duration-150 hover:bg-[var(--primary-soft)] hover:text-[var(--primary-strong)]"
-                    :class="isCurrentPage('/back-office/genres/*') ? 'bg-[var(--primary-soft)] font-semibold text-[var(--primary-strong)]' : ''"
-                >
-                    <FontAwesomeIcon icon="book-open" class="w-4" />
-                    Genre
-                </a>
-
-                <a
-                    v-if="canAccessAudienceComputed"
-                    :href="route('back-office.audiences.index')"
-                    class="flex items-center gap-3 rounded-lg px-3 py-2 font-medium text-[var(--ink-soft)] transition-colors duration-150 hover:bg-[var(--primary-soft)] hover:text-[var(--primary-strong)]"
-                    :class="isCurrentPage('/back-office/audiences/*') ? 'bg-[var(--primary-soft)] font-semibold text-[var(--primary-strong)]' : ''"
-                >
-                    <FontAwesomeIcon icon="book-open" class="w-4" />
-                    Audience
-                </a>
-
-                <a
-                    v-if="canAccessNovelTypeComputed"
-                    :href="route('back-office.novel-types.index')"
-                    class="flex items-center gap-3 rounded-lg px-3 py-2 font-medium text-[var(--ink-soft)] transition-colors duration-150 hover:bg-[var(--primary-soft)] hover:text-[var(--primary-strong)]"
-                    :class="isCurrentPage('/back-office/novel-types/*') ? 'bg-[var(--primary-soft)] font-semibold text-[var(--primary-strong)]' : ''"
-                >
-                    <FontAwesomeIcon icon="book-open" class="w-4" />
-                    Novel Type
-                </a>
-
-                <a
-                    v-if="canAccessLanguageComputed"
-                    :href="route('back-office.languages.index')"
-                    class="flex items-center gap-3 rounded-lg px-3 py-2 font-medium text-[var(--ink-soft)] transition-colors duration-150 hover:bg-[var(--primary-soft)] hover:text-[var(--primary-strong)]"
-                    :class="isCurrentPage('/back-office/languages/*') ? 'bg-[var(--primary-soft)] font-semibold text-[var(--primary-strong)]' : ''"
-                >
-                    <FontAwesomeIcon icon="language" class="w-4" />
-                    Languages
-                </a>
-
                 <a
                     v-if="canAccessKdpLayoutComputed"
                     :href="route('back-office.kdp-layouts.index')"
@@ -331,15 +264,6 @@ const isSubMenuVisible = (key) => {
                     Ai Brain Output Type
                 </a>
 
-                <a
-                    v-if="canAccessNovelGeneratorStepComputed"
-                    :href="route('back-office.novel-generator-steps.index')"
-                    class="flex items-center gap-3 rounded-lg px-3 py-2 font-medium text-[var(--ink-soft)] transition-colors duration-150 hover:bg-[var(--primary-soft)] hover:text-[var(--primary-strong)]"
-                    :class="isCurrentPage('/back-office/novel-generator-steps/*') ? 'bg-[var(--primary-soft)] font-semibold text-[var(--primary-strong)]' : ''"
-                >
-                    <FontAwesomeIcon icon="book-open" class="w-4" />
-                    Novel Generator Step
-                </a>
             </div>
         </Transition>
 

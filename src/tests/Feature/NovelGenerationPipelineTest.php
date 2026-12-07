@@ -2,32 +2,22 @@
 
 namespace Tests\Feature;
 
+use App\Enums\NovelGenerationStage;
 use App\Helpers\AiPromptGeneratorHelper;
 use App\Helpers\NovelHelper;
 use App\Models\Novel;
-use App\Models\NovelGeneratorStep;
 use App\Models\User;
-use App\Services\BackOffice\NovelGeneratorStepService;
-use Database\Seeders\AiBrainAiBrainOutputTypeSeeder;
-use Database\Seeders\AiBrainOutputTypeSeeder;
-use Database\Seeders\AiBrainSeeder;
-use Database\Seeders\AiPromptSyncSeeder;
-use Database\Seeders\AudienceSeeder;
-use Database\Seeders\GenreSeeder;
-use Database\Seeders\LanguageSeeder;
-use Database\Seeders\NovelGeneratorStepSeeder;
-use Database\Seeders\NovelTypeSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\Concerns\InteractsWithPromptSkeleton;
+use Tests\Concerns\UsesNovelFixtures;
 use Tests\TestCase;
 
 class NovelGenerationPipelineTest extends TestCase
 {
     use InteractsWithPromptSkeleton;
-    use RefreshDatabase;
+    use UsesNovelFixtures;
 
     private const URL = 'http://ollama:11434/api/generate';
 
@@ -38,24 +28,9 @@ class NovelGenerationPipelineTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->setUpNovelFixtures();
 
-        $this->user = User::factory()->create(['is_super_admin' => true]);
-
-        $this->seed([
-            AudienceSeeder::class,
-            GenreSeeder::class,
-            NovelTypeSeeder::class,
-            LanguageSeeder::class,
-            AiBrainSeeder::class,
-            AiBrainOutputTypeSeeder::class,
-            AiBrainAiBrainOutputTypeSeeder::class,
-            AiPromptSyncSeeder::class,
-            NovelGeneratorStepSeeder::class,
-        ]);
-
-        DB::table('ai_brains')->update(['api_url' => self::URL]);
-
-        $this->primeAiBrainAvailability();
+        $this->user = $this->createNovelGenerationOperator(self::URL);
     }
 
     public function test_a_novel_is_generated_with_three_ai_requests(): void
@@ -87,10 +62,7 @@ class NovelGenerationPipelineTest extends TestCase
         $this->assertNotEmpty($novel->story_structure);
         $this->assertNotEmpty($novel->page_plan);
 
-        $progress = collect($novel->generation_steps);
-
-        $this->assertCount(3, $progress);
-        $this->assertTrue($progress->every(fn (array $state) => $state['status'] === 'completed'));
+        $this->assertSame(NovelGenerationStage::Complete->value, $novel->generation_stage);
 
         $chapter = $novel->novelChapters()->first();
 
@@ -112,7 +84,7 @@ class NovelGenerationPipelineTest extends TestCase
         $contents = [];
 
         Http::assertSent(function (Request $request) use (&$contents): bool {
-            $contents[] = $request->data()['messages'][0]['content'];
+            $contents[] = $request->data()['prompt'];
 
             return true;
         });
@@ -124,7 +96,7 @@ class NovelGenerationPipelineTest extends TestCase
         $this->assertStringContainsString('chapter_content', $contents[2]);
     }
 
-    public function test_a_failed_request_marks_the_novel_and_the_step_as_failed_and_can_be_resumed(): void
+    public function test_a_failed_request_marks_the_novel_and_the_stage_as_failed_and_can_be_resumed(): void
     {
         config([
         ]);
@@ -147,11 +119,10 @@ class NovelGenerationPipelineTest extends TestCase
 
         $this->assertSame(NovelHelper::STATUS_FAILED, $novel->status);
 
-        $planStep = $this->step(AiPromptGeneratorHelper::AI_PROMPT_NAME_PLAN_CHAPTER);
-
-        $this->assertSame('failed', $novel->generation_steps[$planStep->id]['status']);
-        $this->assertNotEmpty($novel->generation_steps[$planStep->id]['error']);
-        $this->assertSame('completed', $novel->generation_steps[$this->step(AiPromptGeneratorHelper::AI_PROMPT_NAME_FOUNDATION)->id]['status']);
+        $this->assertSame(NovelGenerationStage::Plan->value, $novel->generation_stage);
+        $this->assertSame(NovelGenerationStage::Plan->value, $novel->generation_error_stage);
+        $this->assertNotEmpty($novel->generation_error);
+        $this->assertNotEmpty($novel->foundation);
 
         $this->continueGeneration($novel);
         $this->continueGeneration($novel);
@@ -159,7 +130,8 @@ class NovelGenerationPipelineTest extends TestCase
         $novel->refresh();
 
         $this->assertSame(NovelHelper::STATUS_COMPLETE, $novel->status);
-        $this->assertSame('completed', $novel->generation_steps[$planStep->id]['status']);
+        $this->assertSame(NovelGenerationStage::Complete->value, $novel->generation_stage);
+        $this->assertNull($novel->generation_error);
         $this->assertSame(self::CHAPTER_CONTENT, $novel->novelChapters()->first()->content);
     }
 
@@ -208,7 +180,7 @@ class NovelGenerationPipelineTest extends TestCase
         $this->assertSame(2, count(Http::recorded()));
     }
 
-    public function test_a_foundation_failure_does_not_create_a_novel(): void
+    public function test_a_foundation_failure_preserves_the_novel_for_retry(): void
     {
         config([
         ]);
@@ -217,10 +189,12 @@ class NovelGenerationPipelineTest extends TestCase
             self::URL => Http::response($this->completion('not json at all'), 200),
         ]);
 
-        $this->createNovel()
-            ->assertRedirect(route('back-office.novels.create'));
+        $response = $this->createNovel();
+        $novel = Novel::query()->sole();
 
-        $this->assertSame(0, Novel::query()->count());
+        $response->assertRedirect(route('back-office.novels.edit', $novel));
+        $this->assertSame(NovelHelper::STATUS_FAILED, $novel->status);
+        $this->assertSame(NovelGenerationStage::Foundation->value, $novel->generation_error_stage);
     }
 
     public function test_generation_is_rejected_without_a_configured_ai_brain(): void
@@ -231,7 +205,7 @@ class NovelGenerationPipelineTest extends TestCase
 
         $this->continueGeneration($novel);
 
-        $this->assertSame(NovelHelper::STATUS_DRAFT, $novel->fresh()->status);
+        $this->assertSame(NovelHelper::STATUS_FAILED, $novel->fresh()->status);
 
         Http::assertNothingSent();
     }
@@ -279,11 +253,6 @@ class NovelGenerationPipelineTest extends TestCase
         return $this->actingAs($this->user)->patch(route('back-office.novels.generate', $novel->slug));
     }
 
-    private function step(string $name): NovelGeneratorStep
-    {
-        return NovelGeneratorStep::query()->where('name', $name)->firstOrFail();
-    }
-
     private function completion(string $content, string $finishReason = 'stop'): array
     {
         return [
@@ -296,12 +265,8 @@ class NovelGenerationPipelineTest extends TestCase
     private function payload(): array
     {
         return [
-            'language_id' => DB::table('languages')->value('id'),
-            'genre_ids' => [DB::table('genres')->value('id')],
-            'novel_type_id' => DB::table('novel_types')->value('id'),
-            'audience_id' => DB::table('audiences')->value('id'),
             'ai_brain_id' => DB::table('ai_brains')->value('id'),
-            'additional_information' => 'A story about a drowned archive.',
+            'idea' => 'A story about a drowned archive.',
         ];
     }
 
@@ -311,12 +276,9 @@ class NovelGenerationPipelineTest extends TestCase
 
         $novel->title = 'Manual draft';
         $novel->sub_title = 'Created by hand.';
-        $novel->language_id = DB::table('languages')->value('id');
-        $novel->novel_type_id = DB::table('novel_types')->value('id');
-        $novel->audience_id = DB::table('audiences')->value('id');
         $novel->status = NovelHelper::STATUS_DRAFT;
         $novel->created_by_id = $this->user->id;
-        $novel->generation_steps = app(NovelGeneratorStepService::class)->initializeProgress();
+        $novel->generation_stage = NovelGenerationStage::Foundation->value;
 
         $novel->save();
 

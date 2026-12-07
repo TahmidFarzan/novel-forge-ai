@@ -108,6 +108,21 @@ onMounted(async () => {
                             {{ activityLog?.causer?.name || 'System' }}
                         </span>
                     </div>
+
+                    <div v-if="activityLog?.event" class="flex justify-between">
+                        <span class="text-gray-500">Event</span>
+                        <span class="font-medium">{{ titleFormat(activityLog.event) }}</span>
+                    </div>
+
+                    <div v-if="activityLog?.subject_type" class="space-y-1">
+                        <span class="text-gray-500">Subject</span>
+                        <p class="font-medium">
+                            {{ activityLog.subject?.title || activityLog.subject?.name || (activityLog.subject ? 'Recorded subject' : 'Unavailable subject') }}
+                        </p>
+                        <p class="break-all text-xs text-gray-600">
+                            {{ activityLog.subject_type }}<span v-if="activityLog.subject_id != null"> #{{ activityLog.subject_id }}</span>
+                        </p>
+                    </div>
                 </div>
 
                 <div class="border border-gray-200 rounded-lg p-4">

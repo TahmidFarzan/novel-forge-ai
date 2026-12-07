@@ -9,8 +9,10 @@ const { chapters } = defineProps({
     },
 });
 
-const writtenChapters = computed(() =>
-    (chapters ?? []).filter((chapter) => hasData(chapter?.content)),
+const orderedChapters = computed(() =>
+    [...(chapters ?? [])].sort((first, second) =>
+        Number(first.no ?? first.chapter_number) - Number(second.no ?? second.chapter_number),
+    ),
 );
 
 const chapterLabel = (chapter) => {
@@ -27,7 +29,7 @@ const chapterLabel = (chapter) => {
 <template>
     <div class="space-y-4">
         <article
-            v-for="chapter in writtenChapters"
+            v-for="chapter in orderedChapters"
             :key="chapter.id ?? chapter.no"
             class="border border-gray-200 rounded-xl bg-white shadow-sm overflow-hidden"
         >
@@ -55,9 +57,10 @@ const chapterLabel = (chapter) => {
             </header>
 
             <div class="px-4 py-3">
-                <p class="text-sm text-gray-700 whitespace-pre-line">
+                <p v-if="hasData(chapter.content)" class="text-sm text-gray-700 whitespace-pre-line">
                     {{ chapter.content }}
                 </p>
+                <p v-else class="text-sm text-gray-500">Chapter text is pending.</p>
             </div>
         </article>
     </div>

@@ -28,13 +28,13 @@ use Spatie\Sluggable\SlugOptions;
     'datetime',
     'slug',
     'status',
-    'audience_id',
-    'novel_type_id',
-    'language_id',
     'ai_brain_id',
     'ai_prompt',
 
-    'generation_steps',
+    'idea',
+    'generation_stage',
+    'generation_error',
+    'generation_error_stage',
 
     'foundation',
     'characters',
@@ -61,6 +61,13 @@ class Novel extends Model
 
     protected $appends = [];
 
+    protected function getArrayableAttributes()
+    {
+        $fields = [...$this->getFillable(), $this->getKeyName(), $this->getCreatedAtColumn(), $this->getUpdatedAtColumn()];
+
+        return array_intersect_key(parent::getArrayableAttributes(), array_flip($fields));
+    }
+
     protected function casts(): array
     {
         return [
@@ -81,7 +88,10 @@ class Novel extends Model
             'chapter_plan' => 'array',
             'complete_novel' => 'array',
 
-            'generation_steps' => 'array',
+            'idea' => 'string',
+            'generation_stage' => 'string',
+            'generation_error' => 'string',
+            'generation_error_stage' => 'string',
 
             'datetime' => 'datetime',
             'created_at' => 'datetime',
@@ -98,9 +108,11 @@ class Novel extends Model
                 'datetime',
                 'slug',
                 'status',
-                'audience_id',
-                'novel_type_id',
-                'language_id',
+                'idea',
+                'ai_brain_id',
+                'generation_stage',
+                'generation_error',
+                'generation_error_stage',
                 'ai_prompt',
                 'foundation',
                 'characters',
@@ -149,11 +161,6 @@ class Novel extends Model
         return $this->morphMany(Activity::class, 'subject');
     }
 
-    public function audience(): BelongsTo
-    {
-        return $this->belongsTo(Audience::class);
-    }
-
     public function aiBrain(): BelongsTo
     {
         return $this->belongsTo(AiBrain::class);
@@ -164,16 +171,6 @@ class Novel extends Model
         return $this->belongsTo(User::class, 'created_by_id');
     }
 
-    public function genres()
-    {
-        return $this->belongsToMany(Genre::class, 'genre_novel');
-    }
-
-    public function language(): BelongsTo
-    {
-        return $this->belongsTo(Language::class);
-    }
-
     public function latestActivityLog(): MorphOne
     {
         return $this->morphOne(Activity::class, 'subject')->latestOfMany();
@@ -182,10 +179,5 @@ class Novel extends Model
     public function novelChapters(): HasMany
     {
         return $this->hasMany(NovelChapter::class);
-    }
-
-    public function novelType(): BelongsTo
-    {
-        return $this->belongsTo(NovelType::class);
     }
 }

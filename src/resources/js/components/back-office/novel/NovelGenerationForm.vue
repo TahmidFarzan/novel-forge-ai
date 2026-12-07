@@ -1,15 +1,13 @@
 <script setup>
 import InfiniteScrollApiSelect from "@/components/common/multi-select/InfiniteScrollApiSelect.vue";
 import { AiBrainOutputTypes } from "@/composables/useAiBrain";
-
-import { ref, computed, watch } from "vue";
 import { useForm } from "@inertiajs/vue3";
 
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { library as FontAwesomeLibrary } from "@fortawesome/fontawesome-svg-core";
-import { faLightbulb, faBrain } from "@fortawesome/free-solid-svg-icons";
+import { faBrain } from "@fortawesome/free-solid-svg-icons";
 
-FontAwesomeLibrary.add(faLightbulb, faBrain);
+FontAwesomeLibrary.add(faBrain);
 
 const emit = defineEmits(["completed", "submitting", "finished"]);
 
@@ -21,293 +19,124 @@ const { novel } = defineProps({
 });
 
 const generationForm = useForm({
-    additional_information: novel?.additional_information ?? null,
-    language_id: novel?.language_id ?? null,
-    genre_ids: novel?.genres?.map((genre) => genre.id) ?? [],
-    novel_type_id: novel?.novel_type_id ?? null,
-    audience_id: novel?.audience_id ?? null,
-    ai_brain_id: null,
+    idea: novel?.idea ?? "",
+    ai_brain_id: novel?.ai_brain_id ?? null,
 });
 
-const genresApiUrl = computed(() => {
-    const audienceId = generationForm.audience_id;
-
-    if (!audienceId) {
-        return route("search.genres");
-    }
-
-    return `${route("search.genres")}?audience_id=${encodeURIComponent(
-        audienceId,
-    )}`;
+const aiBrainSearchUrl = route("search.ai-brains", {
+    ai_brain_output_type_code: AiBrainOutputTypes.Text,
 });
 
-const audienceDependentFieldsReset = ref(false);
-const audienceDependentFieldsKey = ref(0);
-
-watch(
-    () => generationForm.audience_id,
-    (newAudienceId, oldAudienceId) => {
-        if (newAudienceId === oldAudienceId) {
-            return;
-        }
-
-        audienceDependentFieldsReset.value = true;
-
-        generationForm.language_id = null;
-        generationForm.genre_ids = [];
-        generationForm.novel_type_id = null;
-        generationForm.additional_information = null;
-
-        generationForm.clearErrors(
-            "language_id",
-            "genre_ids",
-            "novel_type_id",
-            "additional_information",
-        );
-
-        audienceDependentFieldsKey.value++;
-    },
-);
-
-function buildAiBrainSearchUrl() {
-    return route("search.ai-brains", {
-        ai_brain_output_type_code: AiBrainOutputTypes.Text,
-    });
-}
-
-const validateGenerationForm = () => {
+function validateGenerationForm() {
     generationForm.clearErrors();
 
-    let valid = true;
+    const ideaLength = Array.from(generationForm.idea.trim()).length;
 
-    if (!generationForm.language_id) {
-        generationForm.setError("language_id", "Language is required");
-        valid = false;
+    if (ideaLength === 0) {
+        generationForm.setError("idea", "Describe your novel idea.");
+    } else if (ideaLength < 10) {
+        generationForm.setError("idea", "Use at least 10 characters.");
+    } else if (ideaLength > 20000) {
+        generationForm.setError("idea", "Use at most 20,000 characters.");
     }
 
-    if (
-        !Array.isArray(generationForm.genre_ids) ||
-        generationForm.genre_ids.length === 0
-    ) {
-        generationForm.setError("genre_ids", "Genres is required");
-        valid = false;
+    if (!generationForm.ai_brain_id) {
+        generationForm.setError("ai_brain_id", "Select an AI Brain.");
     }
 
-    if (!generationForm.novel_type_id) {
-        generationForm.setError(
-            "novel_type_id",
-            "Novel type is required",
-        );
-        valid = false;
-    }
-
-    if (!generationForm.audience_id) {
-        generationForm.setError("audience_id", "Audience is required");
-        valid = false;
-    }
-
-    return valid;
-};
+    return !generationForm.hasErrors;
+}
 
 function submit() {
-    if (generationForm.processing) {
-        return;
-    }
-
-    if (!validateGenerationForm()) {
+    if (generationForm.processing || !validateGenerationForm()) {
         return;
     }
 
     emit("submitting");
 
-    const requestConfig = {
+    generationForm.post(route("back-office.novels.create.generate"), {
         preserveScroll: true,
         preserveState: true,
         onSuccess: () => {
             generationForm.clearErrors();
             emit("completed");
         },
-        onError: (errors) => {
-            generationForm.clearErrors();
-            generationForm.setError(errors);
-        },
         onFinish: () => {
             emit("finished");
         },
-    };
-
-    generationForm.post(
-        route("back-office.novels.create.generate"),
-        requestConfig,
-    );
+    });
 }
 
 defineExpose({ submit });
 </script>
 
 <template>
-    <div class="space-y-6">
-        <div class="bg-white border rounded-xl p-5 shadow-sm space-y-4">
-            <h3 class="text-base font-semibold flex items-center gap-2">
-                <FontAwesomeIcon icon="lightbulb" class="text-blue-600" />
-                Foundation Configuration
-            </h3>
+    <form
+        id="novel-generation-form"
+        class="space-y-4"
+        novalidate
+        @submit.prevent="submit"
+    >
+        <div class="bg-white border rounded-xl p-5 shadow-sm">
+            <label for="novel-idea" class="block text-sm font-medium mb-2">
+                Your Novel Idea
+                <span class="text-red-500" aria-hidden="true">*</span>
+            </label>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                    <label class="block text-sm font-medium mb-1">
-                        Audience
-                        <span class="text-red-500">*</span>
-                    </label>
+            <textarea
+                id="novel-idea"
+                v-model="generationForm.idea"
+                name="idea"
+                rows="6"
+                required
+                placeholder="Describe your story, its world, or its central conflict..."
+                :aria-invalid="!!generationForm.errors.idea"
+                :aria-describedby="generationForm.errors.idea ? 'novel-idea-error' : undefined"
+                class="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                :class="generationForm.errors.idea ? 'border-red-500' : 'border-gray-300'"
+            ></textarea>
 
-                    <InfiniteScrollApiSelect
-                        :form="generationForm"
-                        fieldName="audience_id"
-                        :selectedItem="novel?.audience"
-                        :apiUrl="route('search.audiences')"
-                        :multiple="false"
-                        placeholder="Select audiences"
-                        :error="generationForm.errors.audience_id"
-                    />
-
-                    <p
-                        v-if="generationForm.errors.audience_id"
-                        class="text-red-500 text-sm mt-1"
-                    >
-                        {{ generationForm.errors.audience_id }}
-                    </p>
-                </div>
-
-                <div>
-                    <label class="block text-sm font-medium mb-1">
-                        Language
-                        <span class="text-red-500">*</span>
-                    </label>
-
-                    <InfiniteScrollApiSelect
-                        :key="`language-${audienceDependentFieldsKey}`"
-                        :form="generationForm"
-                        fieldName="language_id"
-                        :selectedItem="
-                            audienceDependentFieldsReset
-                                ? null
-                                : novel?.language
-                        "
-                        :apiUrl="route('search.languages')"
-                        :multiple="false"
-                        placeholder="Select languages"
-                        :error="generationForm.errors.language_id"
-                    />
-
-                    <p v-if="generationForm.errors.language_id">
-                        {{ generationForm.errors.language_id }}
-                    </p>
-                </div>
-
-                <div>
-                    <label class="block text-sm font-medium mb-1">
-                        Genres
-                        <span class="text-red-500">*</span>
-                    </label>
-
-                    <InfiniteScrollApiSelect
-                        :key="`genres-${audienceDependentFieldsKey}`"
-                        :form="generationForm"
-                        fieldName="genre_ids"
-                        :selectedItem="
-                            audienceDependentFieldsReset ? null : novel?.genres
-                        "
-                        :apiUrl="genresApiUrl"
-                        :multiple="true"
-                        placeholder="Select genres"
-                        :error="generationForm.errors.genre_ids"
-                    />
-
-                    <p
-                        v-if="generationForm.errors.genre_ids"
-                        class="text-red-500 text-sm mt-1"
-                    >
-                        {{ generationForm.errors.genre_ids }}
-                    </p>
-                </div>
-
-                <div>
-                    <label class="block text-sm font-medium mb-1">
-                        Novel Type
-                        <span class="text-red-500">*</span>
-                    </label>
-
-                    <InfiniteScrollApiSelect
-                        :key="`novel-type-${audienceDependentFieldsKey}`"
-                        :form="generationForm"
-                        fieldName="novel_type_id"
-                        :selectedItem="
-                            audienceDependentFieldsReset
-                                ? null
-                                : novel?.novel_type
-                        "
-                        :apiUrl="route('search.novel-types')"
-                        :multiple="false"
-                        placeholder="Select novel types"
-                        :error="generationForm.errors.novel_type_id"
-                    />
-
-                    <p
-                        v-if="generationForm.errors.novel_type_id"
-                        class="text-red-500 text-sm mt-1"
-                    >
-                        {{ generationForm.errors.novel_type_id }}
-                    </p>
-                </div>
-
-                <div class="md:col-span-2">
-                    <label class="block text-sm font-medium mb-1">
-                        Additional Information
-                    </label>
-
-                    <textarea
-                        v-model="generationForm.additional_information"
-                        rows="3"
-                        placeholder="Any additional context or instructions for the AI..."
-                        class="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none border-gray-300"
-                    ></textarea>
-                </div>
-            </div>
+            <p
+                v-if="generationForm.errors.idea"
+                id="novel-idea-error"
+                role="alert"
+                class="text-red-500 text-sm mt-1"
+            >
+                {{ generationForm.errors.idea }}
+            </p>
         </div>
 
-        <div class="bg-white border rounded-xl p-5 shadow-sm space-y-4">
-            <h3 class="text-base font-semibold flex items-center gap-2">
+        <div class="bg-white border rounded-xl p-5 shadow-sm space-y-3">
+            <h3 id="novel-ai-brain-label" class="text-sm font-medium flex items-center gap-2">
                 <FontAwesomeIcon icon="brain" class="text-purple-600" />
-                AI Brain Configuration
+                AI Brain
+                <span class="text-red-500" aria-hidden="true">*</span>
             </h3>
 
-            <p class="text-sm text-gray-500">
-                Select the AI model that will be used for generating your novel.
-            </p>
-
-            <div
-                class="border-2 border-dashed border-purple-200 rounded-xl p-4 bg-gradient-to-br from-purple-50 to-blue-50"
-            >
-                <InfiniteScrollApiSelect
-                    :form="generationForm"
-                    fieldName="ai_brain_id"
-                    :selectedItem="novel?.ai_brain"
-                    :apiUrl="buildAiBrainSearchUrl()"
-                    :multiple="false"
-                    placeholder="Select AI Brain"
-                    :error="generationForm.errors.ai_brain_id"
-                    class="ai-brain-select"
-                />
-            </div>
+            <InfiniteScrollApiSelect
+                :form="generationForm"
+                fieldName="ai_brain_id"
+                :selectedItem="novel?.ai_brain ?? novel?.ai_brain_id"
+                :apiUrl="aiBrainSearchUrl"
+                :multiple="false"
+                placeholder="Select AI Brain"
+                :error="generationForm.errors.ai_brain_id"
+                role="group"
+                aria-labelledby="novel-ai-brain-label"
+                :aria-describedby="generationForm.errors.ai_brain_id ? 'novel-ai-brain-error' : undefined"
+                class="ai-brain-select"
+            />
 
             <p
                 v-if="generationForm.errors.ai_brain_id"
+                id="novel-ai-brain-error"
+                role="alert"
                 class="text-red-500 text-sm"
             >
                 {{ generationForm.errors.ai_brain_id }}
             </p>
         </div>
-    </div>
+    </form>
 </template>
 
 <style scoped>

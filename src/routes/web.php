@@ -5,15 +5,10 @@ use App\Http\Controllers\BackOffice\ActivityLogController;
 use App\Http\Controllers\BackOffice\AiBrainController;
 use App\Http\Controllers\BackOffice\AiBrainOutputTypeController;
 use App\Http\Controllers\BackOffice\AiPromptController;
-use App\Http\Controllers\BackOffice\AudienceController;
 use App\Http\Controllers\BackOffice\DocumentStyleController;
-use App\Http\Controllers\BackOffice\GenreController;
 use App\Http\Controllers\BackOffice\KdpLayoutController;
-use App\Http\Controllers\BackOffice\LanguageController;
 use App\Http\Controllers\BackOffice\MediaController;
 use App\Http\Controllers\BackOffice\NovelController;
-use App\Http\Controllers\BackOffice\NovelGeneratorStepController;
-use App\Http\Controllers\BackOffice\NovelTypeController;
 use App\Http\Controllers\BackOffice\UserController;
 use App\Http\Controllers\LayoutController;
 use App\Http\Controllers\PageController;
@@ -87,10 +82,6 @@ Route::prefix('search')->name('search.')->group(function () {
     });
 
     Route::middleware(['response.cache:60,public,30,etag'])->group(function () {
-        Route::get('genres', [SearchController::class, 'genres'])->name('genres');
-        Route::get('audiences', [SearchController::class, 'audiences'])->name('audiences');
-        Route::get('novel-types', [SearchController::class, 'novelTypes'])->name('novel-types');
-        Route::get('languages', [SearchController::class, 'languages'])->name('languages');
         Route::get('ai-brains', [SearchController::class, 'aiBrains'])->name('ai-brains');
         Route::get('kdp-layouts', [SearchController::class, 'kdpLayouts'])->name('kdp-layouts');
         Route::get('document-styles', [SearchController::class, 'documentStyles'])->name('document-styles');
@@ -115,58 +106,6 @@ Route::prefix('back-office')->name('back-office.')->middleware(['auth'])->group(
             Route::get('details', [MediaController::class, 'details'])->name('details');
             Route::delete('delete', [MediaController::class, 'delete'])->name('delete');
             Route::patch('quick-update', [MediaController::class, 'quickUpdate'])->name('quick-update');
-        });
-    });
-
-    Route::prefix('genres')->name('genres.')->group(function () {
-        Route::get('/', [GenreController::class, 'index'])->name('index');
-        Route::get('create', [GenreController::class, 'create'])->name('create');
-        Route::post('save', [GenreController::class, 'save'])->name('save');
-
-        Route::prefix('{slug}')->group(function () {
-            Route::get('edit', [GenreController::class, 'edit'])->name('edit');
-            Route::get('details', [GenreController::class, 'details'])->name('details');
-            Route::patch('update', [GenreController::class, 'update'])->name('update');
-            Route::delete('delete', [GenreController::class, 'delete'])->name('delete');
-        });
-    });
-
-    Route::prefix('audiences')->name('audiences.')->group(function () {
-        Route::get('/', [AudienceController::class, 'index'])->name('index');
-        Route::get('create', [AudienceController::class, 'create'])->name('create');
-        Route::post('save', [AudienceController::class, 'save'])->name('save');
-
-        Route::prefix('{slug}')->group(function () {
-            Route::get('edit', [AudienceController::class, 'edit'])->name('edit');
-            Route::get('details', [AudienceController::class, 'details'])->name('details');
-            Route::patch('update', [AudienceController::class, 'update'])->name('update');
-            Route::delete('delete', [AudienceController::class, 'delete'])->name('delete');
-        });
-    });
-
-    Route::prefix('novel-types')->name('novel-types.')->group(function () {
-        Route::get('/', [NovelTypeController::class, 'index'])->name('index');
-        Route::get('create', [NovelTypeController::class, 'create'])->name('create');
-        Route::post('save', [NovelTypeController::class, 'save'])->name('save');
-
-        Route::prefix('{slug}')->group(function () {
-            Route::get('edit', [NovelTypeController::class, 'edit'])->name('edit');
-            Route::get('details', [NovelTypeController::class, 'details'])->name('details');
-            Route::patch('update', [NovelTypeController::class, 'update'])->name('update');
-            Route::delete('delete', [NovelTypeController::class, 'delete'])->name('delete');
-        });
-    });
-
-    Route::prefix('languages')->name('languages.')->group(function () {
-        Route::get('/', [LanguageController::class, 'index'])->name('index');
-        Route::get('create', [LanguageController::class, 'create'])->name('create');
-        Route::post('save', [LanguageController::class, 'save'])->name('save');
-
-        Route::prefix('{slug}')->group(function () {
-            Route::get('edit', [LanguageController::class, 'edit'])->name('edit');
-            Route::get('details', [LanguageController::class, 'details'])->name('details');
-            Route::patch('update', [LanguageController::class, 'update'])->name('update');
-            Route::delete('delete', [LanguageController::class, 'delete'])->name('delete');
         });
     });
 
@@ -200,11 +139,6 @@ Route::prefix('back-office')->name('back-office.')->middleware(['auth'])->group(
     Route::prefix('ai-brain-output-types')->name('ai-brain-output-types.')->group(function () {
         Route::get('/', [AiBrainOutputTypeController::class, 'index'])->name('index');
         Route::get('{slug}/details', [AiBrainOutputTypeController::class, 'details'])->name('details');
-    });
-
-    Route::prefix('novel-generator-steps')->name('novel-generator-steps.')->group(function () {
-        Route::get('/', [NovelGeneratorStepController::class, 'index'])->name('index');
-        Route::get('{slug}/details', [NovelGeneratorStepController::class, 'details'])->name('details');
     });
 
     Route::prefix('document-styles')->name('document-styles.')->group(function () {

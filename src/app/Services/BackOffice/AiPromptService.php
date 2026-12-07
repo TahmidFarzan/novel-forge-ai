@@ -1,11 +1,11 @@
 <?php
+
 namespace App\Services\BackOffice;
 
 use App\Http\Requests\AiPromptRequest;
 use App\Models\AiPrompt;
 use Exception;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -13,7 +13,7 @@ class AiPromptService
 {
     public function new(): AiPrompt
     {
-        return new AiPrompt();
+        return new AiPrompt;
     }
 
     public function find(string $slug): AiPrompt
@@ -21,7 +21,7 @@ class AiPromptService
         return AiPrompt::with([
             'createdBy',
 
-            'activityLogs' => fn($query) => $query->latest()->limit(10),
+            'activityLogs' => fn ($query) => $query->latest()->limit(10),
             'activityLogs.causer',
 
             'latestActivityLog',
@@ -34,7 +34,7 @@ class AiPromptService
         return AiPrompt::with([
             'createdBy',
 
-            'activityLogs' => fn($query) => $query->latest()->limit(10),
+            'activityLogs' => fn ($query) => $query->latest()->limit(10),
             'activityLogs.causer',
 
             'latestActivityLog',
@@ -42,25 +42,12 @@ class AiPromptService
         ])->where('id', $id)->firstOrFail();
     }
 
-    public function findByStepNumber(string|int $stepNumber): AiPrompt
-    {
-        return AiPrompt::with([
-            'createdBy',
-
-            'activityLogs' => fn($query) => $query->latest()->limit(10),
-            'activityLogs.causer',
-
-            'latestActivityLog',
-            'latestActivityLog.causer',
-        ])->where('step_number', $stepNumber)->firstOrFail();
-    }
-
     public function findByCode(string $code): AiPrompt
     {
         return AiPrompt::with([
             'createdBy',
 
-            'activityLogs' => fn($query) => $query->latest()->limit(10),
+            'activityLogs' => fn ($query) => $query->latest()->limit(10),
             'activityLogs.causer',
 
             'latestActivityLog',
@@ -85,7 +72,7 @@ class AiPromptService
         }
 
         if ($request->filled('search')) {
-            $search     = $request->input('search');
+            $search = $request->input('search');
             $likeSearch = "%{$search}%";
 
             $query->whereAny([
@@ -93,6 +80,7 @@ class AiPromptService
                 'prompt',
             ], 'like', $likeSearch);
         }
+
         return $query->orderByDesc('id')
             ->paginate($perPage)
             ->appends($request->all());
@@ -100,18 +88,19 @@ class AiPromptService
 
     public function save(AiPromptRequest $request, AiPrompt $aiPrompt): array
     {
-        $isNew       = empty($aiPrompt->id);
-        $statusEvent = $isNew ? "save" : "update";
+        $isNew = empty($aiPrompt->id);
+        $statusEvent = $isNew ? 'save' : 'update';
 
         try {
 
-            DB::transaction(function () use ($request, $aiPrompt, $isNew) {
+            DB::transaction(function () use ($request, $aiPrompt) {
                 $aiPrompt->prompt = $request->input('prompt');
 
                 $aiPrompt->save();
             });
+
             return [
-                'status'  => 'success',
+                'status' => 'success',
                 'message' => $isNew ? 'Ai prompt created successfully.' : 'Ai prompt updated successfully.',
             ];
         } catch (Exception $exception) {
@@ -120,7 +109,7 @@ class AiPromptService
             ]);
 
             return [
-                'status'  => 'error',
+                'status' => 'error',
                 'message' => 'Failed to save ai prompt. Please try again.',
             ];
         }

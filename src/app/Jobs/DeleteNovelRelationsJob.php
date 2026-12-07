@@ -1,4 +1,5 @@
 <?php
+
 namespace App\Jobs;
 
 use App\Models\Novel;
@@ -13,9 +14,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use romanzipp\QueueMonitor\Traits\IsMonitored;
 
-class DeleteNovelRelationsJob implements ShouldQueue, ShouldBeUnique
+class DeleteNovelRelationsJob implements ShouldBeUnique, ShouldQueue
 {
-    use Dispatchable, InteractsWithQueue, Queueable, SerializesModels, IsMonitored;
+    use Dispatchable, InteractsWithQueue, IsMonitored, Queueable, SerializesModels;
 
     public int $novelId;
 
@@ -43,22 +44,13 @@ class DeleteNovelRelationsJob implements ShouldQueue, ShouldBeUnique
     {
         $novel = Novel::find($this->novelId);
 
-        if ($novel && ($novel->activityLogs()->exists() || $novel->genres()->exists())) {
+        if ($novel && $novel->activityLogs()->exists()) {
 
             try {
-                DB::transaction(function () use ($novel) {
-                    if ($novel->activityLogs()->exists()) {
-                        $novel->activityLogs()->delete();
-                    }
-
-
-                    if ($novel->genres()->exists()) {
-                        $novel->genres()->detach();
-                    }
-                });
+                DB::transaction(fn () => $novel->activityLogs()->delete());
 
             } catch (Exception $ex) {
-                Log::error("Fail to delete novel relations.", [
+                Log::error('Fail to delete novel relations.', [
                     'exception' => $ex,
                 ]);
 

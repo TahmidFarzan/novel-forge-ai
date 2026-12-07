@@ -36,6 +36,7 @@ const filterForm = useForm({
     per_page: null,
     causer_id: null,
     subject_type: null,
+    event: null,
     date: null,
     search: null
 })
@@ -53,7 +54,7 @@ const applyFilter = () => {
 
     const cleanParams = itemListFilterParameters(filterForm.data())
 
-    inertiaJsRoute.get(route('back-office.activity-logs.index'), cleanParams, {
+    inertiaJsRoute.get(activityLogs?.path ?? route('back-office.activity-logs.index'), cleanParams, {
         replace: true,
         preserveScroll: true,
         preserveState: true,
@@ -89,6 +90,7 @@ onMounted(async () => {
     filterForm.search = urlParams.get('search') || null
     filterForm.per_page = urlParams.get('per_page') || null
     filterForm.subject_type = urlParams.get('subject_type') || null
+    filterForm.event = urlParams.get('event') || null
 
     await nextTick()
 
@@ -131,6 +133,10 @@ onMounted(async () => {
                     :selectedItem="filterForm.causer_id || null" :apiUrl="route('search.users')" :multiple="false"
                     selectedLabelKey="name" selectedValueKey="id" apiLabelKey="name" apiValueKey="id"
                     placeholder="Causer" />
+
+                <InfiniteScrollApiSelect :form="filterForm" fieldName="event"
+                    :selectedItem="filterForm.event || null" :apiUrl="route('search.activity-log-events')"
+                    :multiple="false" placeholder="Select event" />
 
                 <input v-model="filterForm.date" type="date"
                     class="w-full border border-gray-200 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none" />

@@ -21,7 +21,6 @@ import {
     faSpinner,
     faCircleCheck,
     faCircleXmark,
-    faCircleInfo,
     faCircleExclamation,
     faHourglassHalf,
     faListCheck,
@@ -31,22 +30,26 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 
 import {
-    statuses,
-    stepStatuses,
-    stepNames,
-    novelTabs,
-    novelStageSectionData,
-    emptyGenerationState,
-    stepStateOf,
-    stepById,
     canAutoGenerate,
+    chapterProgress,
+    currentGenerationStage,
+    generationProgress,
+    generationStageLabel,
+    generationStages,
+    generationStageStatus,
+    isGenerationComplete,
+    isGenerationFailed,
+    isGenerationStopped,
+    novelChapters,
+    novelStageSectionData,
+    novelTabs,
+    statuses,
 } from "@/composables/useNovel";
 
 FontAwesomeLibrary.add(
     faSpinner,
     faCircleCheck,
     faCircleXmark,
-    faCircleInfo,
     faCircleExclamation,
     faHourglassHalf,
     faListCheck,
@@ -84,396 +87,157 @@ const pageTitle = computed(() => {
         : "New Novel";
 });
 
-const state = computed(() => props.generationState ?? emptyGenerationState());
+const state = computed(() => props.generationState);
+const currentStage = computed(() => currentGenerationStage(state.value));
+const progressPercent = computed(() => generationProgress(state.value));
+const chapters = computed(() => chapterProgress(state.value));
+const generationStatus = computed(() => state.value?.status ?? statuses.Pending);
+const isComplete = computed(() => isGenerationComplete(state.value));
+const isFailed = computed(() => isGenerationFailed(state.value));
+const isStopped = computed(() => isGenerationStopped(state.value));
+const failedStageLabel = computed(() =>
+    generationStageLabel(state.value?.errorStage) ?? currentStage.value.label,
+);
 
 const creating = ref(false);
-const isGenerating = ref(false);
+const activeAction = ref(null);
+const isGenerating = computed(() => activeAction.value === "generate");
+const isStopping = computed(() => activeAction.value === "stop");
 const autoContinueRemaining = ref(null);
 const consecutiveAutoErrors = ref(0);
-
-const activeStepComponentRef = ref(null);
+const autoPaused = ref(false);
+const requestError = ref(null);
 const activeTabKey = ref(null);
 
 let autoContinueTimer = null;
+let cancelVisit = null;
 
-const steps = computed(() => state.value.steps ?? []);
-
-const totalSteps = computed(() => state.value.total_count ?? steps.value.length);
-
-const completedSteps = computed(() => state.value.completed_count ?? 0);
-
-const progressPercent = computed(() => {
-    if (totalSteps.value === 0) {
-        return 0;
-    }
-
-    return Math.round((completedSteps.value / totalSteps.value) * 100);
-});
-
-const stepState = (stepId) => stepStateOf(state.value, stepId);
-
-const stepError = (stepId) => stepById(state.value, stepId)?.error ?? null;
-
-const latestCompletedStepId = computed(
-    () => state.value.latest_completed_step?.id ?? null,
+const shouldAutoContinue = computed(() =>
+    isEdit.value &&
+    props.auto === true &&
+    !autoPaused.value &&
+    consecutiveAutoErrors.value < maxAutoContinueErrors &&
+    canAutoGenerate(state.value, Boolean(activeAction.value)),
 );
 
-const nextStep = computed(() => state.value.next_step ?? null);
-
-const runningStepId = computed(() => {
-    const inProgressStep = steps.value.find(
-        (step) => step.status === stepStatuses.inProgress,
-    );
-
-    if (inProgressStep) {
-        return inProgressStep.id;
-    }
-
-    return isGenerating.value ? (nextStep.value?.id ?? null) : null;
-});
-
-const generationStatus = computed(() => state.value.status ?? statuses.Draft);
-
-const isOngoing = computed(() => generationStatus.value === statuses.Ongoing);
-
-const isRestartable = computed(() => {
-    return [statuses.Failed, statuses.Stopped].includes(generationStatus.value);
-});
-
-const isAutoEnabled = computed(() => isEdit.value && props.auto === true);
-
 const clearAutoContinue = () => {
-    if (autoContinueTimer !== null) {
-        clearInterval(autoContinueTimer);
-        autoContinueTimer = null;
-    }
-
+    clearInterval(autoContinueTimer);
+    autoContinueTimer = null;
     autoContinueRemaining.value = null;
 };
 
-const isAutoContinueScheduled = () => autoContinueTimer !== null;
-
-const shouldAutoContinue = () => {
-    if (!isAutoEnabled.value) {
-        return false;
-    }
-
-    if (isGenerating.value || isAutoContinueScheduled()) {
-        return false;
-    }
-
-    if (generationStatus.value === statuses.Complete) {
-        return false;
-    }
-
-    if (consecutiveAutoErrors.value >= maxAutoContinueErrors) {
-        return false;
-    }
-
-    return canAutoGenerate(state.value);
-};
-
-const scheduleAutoContinue = () => {
-    clearAutoContinue();
-
-    if (!shouldAutoContinue()) {
+const syncAutoContinue = () => {
+    if (!shouldAutoContinue.value) {
+        clearAutoContinue();
         return;
     }
 
-    autoContinueRemaining.value = autoContinueDelaySeconds;
+    if (autoContinueTimer !== null) return;
 
+    autoContinueRemaining.value = autoContinueDelaySeconds;
     autoContinueTimer = setInterval(() => {
         autoContinueRemaining.value -= 1;
 
-        if (autoContinueRemaining.value > 0) {
-            return;
+        if (autoContinueRemaining.value === 0) {
+            clearAutoContinue();
+
+            if (shouldAutoContinue.value) runGeneration(true);
         }
-
-        clearAutoContinue();
-
-        runGeneration();
     }, 1000);
 };
 
-const syncAutoContinue = () => {
-    if (isGenerating.value) {
-        return;
-    }
+const sendGenerationRequest = (action) => {
+    clearAutoContinue();
+    requestError.value = null;
+    activeAction.value = action;
 
-    if (!shouldAutoContinue()) {
-        return;
-    }
+    const handleRequestError = () => {
+        if (action === "generate") consecutiveAutoErrors.value += 1;
 
-    scheduleAutoContinue();
+        requestError.value = action === "stop"
+            ? "The stop request could not be confirmed. Check the current state and try again."
+            : "The generation request could not be completed. Please try again.";
+    };
+
+    router.patch(route(`back-office.novels.${action}`, { slug: props.novel.slug }), {}, {
+        preserveScroll: true,
+        preserveState: true,
+        onCancelToken: (token) => {
+            cancelVisit = () => token.cancel();
+        },
+        onSuccess: () => {
+            if (action === "generate") consecutiveAutoErrors.value = 0;
+        },
+        onError: handleRequestError,
+        onHttpException: () => {
+            handleRequestError();
+            return false;
+        },
+        onNetworkError: () => {
+            handleRequestError();
+            return false;
+        },
+        onFinish: () => {
+            cancelVisit = null;
+            activeAction.value = null;
+        },
+    });
 };
 
-const runGeneration = () => {
-    if (!isEdit.value || isGenerating.value) {
-        return;
+const runGeneration = (automatic = false) => {
+    if (!isEdit.value || activeAction.value || isComplete.value) return;
+
+    if (!automatic) {
+        autoPaused.value = false;
+        consecutiveAutoErrors.value = 0;
     }
 
-    clearAutoContinue();
-    isGenerating.value = true;
-
-    router.patch(
-        route("back-office.novels.generate", { slug: props.novel?.slug }),
-        {},
-        {
-            preserveScroll: true,
-            preserveState: true,
-            onSuccess: () => {
-                consecutiveAutoErrors.value = 0;
-            },
-            onError: () => {
-                consecutiveAutoErrors.value += 1;
-            },
-            onFinish: () => {
-                isGenerating.value = false;
-                syncAutoContinue();
-            },
-        },
-    );
+    sendGenerationRequest("generate");
 };
 
 const stopGeneration = () => {
-    if (isGenerating.value) {
-        return;
-    }
+    if (!isEdit.value || activeAction.value || isComplete.value || isStopped.value || isFailed.value) return;
 
-    isGenerating.value = true;
-    clearAutoContinue();
-
-    router.patch(
-        route("back-office.novels.stop", { slug: props.novel?.slug }),
-        {},
-        {
-            preserveScroll: true,
-            preserveState: true,
-            onFinish: () => {
-                isGenerating.value = false;
-                clearAutoContinue();
-            },
-        },
-    );
-};
-
-const startGeneration = () => {
-    creating.value = true;
-    activeStepComponentRef.value?.submit();
+    autoPaused.value = true;
+    sendGenerationRequest("stop");
 };
 
 const handleCreated = () => {
     creating.value = false;
     consecutiveAutoErrors.value = 0;
-    syncAutoContinue();
 };
 
 const handleFinished = () => {
     creating.value = false;
 };
 
-const statusBadgeClass = computed(() => {
-    switch (generationStatus.value) {
-        case statuses.Ongoing:
-            return "bg-blue-100 text-blue-700";
-        case statuses.Pending:
-            return "bg-amber-100 text-amber-700";
-        case statuses.Failed:
-            return "bg-red-100 text-red-700";
-        case statuses.Stopped:
-            return "bg-slate-200 text-slate-700";
-        case statuses.Complete:
-            return "bg-green-100 text-green-700";
-        default:
-            return "bg-gray-100 text-gray-700";
-    }
-});
+const statusBadgeClass = computed(() => ({
+    [statuses.Ongoing]: "bg-blue-100 text-blue-700",
+    [statuses.Pending]: "bg-amber-100 text-amber-700",
+    [statuses.Failed]: "bg-red-100 text-red-700",
+    [statuses.Stopped]: "bg-slate-200 text-slate-700",
+    [statuses.Complete]: "bg-green-100 text-green-700",
+}[generationStatus.value] ?? "bg-gray-100 text-gray-700"));
 
-const stepCardClass = (stepId) => {
-    if (runningStepId.value === stepId) {
-        return "border-blue-500 bg-blue-50";
-    }
-
-    switch (stepState(stepId)) {
-        case stepStatuses.inProgress:
-            return "border-blue-500 bg-blue-50";
-        case stepStatuses.completed:
-            return "border-green-500 bg-green-50";
-        case stepStatuses.failed:
-            return "border-red-500 bg-red-50";
-        default:
-            return "border-gray-200 bg-white";
-    }
+const stageAppearance = {
+    pending: { statusLabel: "Pending", icon: "hourglass-half", className: "border-gray-200 bg-white text-gray-600" },
+    inProgress: { statusLabel: "In progress", icon: "hourglass-half", className: "border-blue-300 bg-blue-50 text-blue-800" },
+    completed: { statusLabel: "Completed", icon: "circle-check", className: "border-green-300 bg-green-50 text-green-800" },
+    failed: { statusLabel: "Failed", icon: "circle-xmark", className: "border-red-300 bg-red-50 text-red-800" },
+    stopped: { statusLabel: "Stopped", icon: "stop", className: "border-slate-300 bg-slate-50 text-slate-700" },
 };
 
-const stepIconClass = (stepId) => {
-    if (runningStepId.value === stepId) {
-        return "text-blue-600";
-    }
+const stageCards = computed(() => generationStages.map((stage) => {
+    const status = generationStageStatus(state.value, stage.key, isGenerating.value);
 
-    switch (stepState(stepId)) {
-        case stepStatuses.inProgress:
-            return "text-blue-600";
-        case stepStatuses.completed:
-            return "text-green-600";
-        case stepStatuses.failed:
-            return "text-red-600";
-        default:
-            return "text-gray-400";
-    }
-};
+    return { ...stage, ...stageAppearance[status] };
+}));
 
-const stepLabel = (stepId) => {
-    if (runningStepId.value === stepId) {
-        return "Generating...";
-    }
-
-    switch (stepState(stepId)) {
-        case stepStatuses.inProgress:
-            return "Generating...";
-        case stepStatuses.completed:
-            return "Completed";
-        case stepStatuses.failed:
-            return "Failed";
-        default:
-            return "Pending";
-    }
-};
-
-const isLatestCompletedStep = (stepId) => latestCompletedStepId.value === stepId;
-
-const isNextStep = (stepId) => nextStep.value?.id === stepId;
-
-const getTabClass = (tab) => {
-    if (!tab.enabled) {
-        return "text-gray-300 cursor-not-allowed border border-transparent";
-    }
-
-    if (activeTabKey.value === tab.key) {
-        return "bg-white text-blue-800 border border-blue-400 shadow-sm ring-1 ring-blue-200";
-    }
-
-    if (isNextStep(tab.stepId)) {
-        return "text-gray-700 hover:bg-gray-100 border border-transparent";
-    }
-
-    return "text-gray-600 hover:bg-gray-100 hover:text-gray-900 border border-transparent";
-};
-
-const getTabDotClass = (stepId) => {
-    if (runningStepId.value === stepId) {
-        return "bg-blue-500";
-    }
-
-    switch (stepState(stepId)) {
-        case stepStatuses.inProgress:
-            return "bg-blue-500";
-        case stepStatuses.completed:
-            return "bg-green-500";
-        case stepStatuses.failed:
-            return "bg-red-500";
-        default:
-            return "bg-gray-300";
-    }
-};
-
-const failedStep = computed(() => {
-    return steps.value.find((step) => step.status === stepStatuses.failed) ?? null;
-});
-
-const autoGenerationHint = computed(() => {
-    if (!isEdit.value) {
-        return null;
-    }
-
-    if (isGenerating.value) {
-        const runningStep = steps.value.find((step) => step.id === runningStepId.value);
-
-        return {
-            tone: "running",
-            icon: "spinner",
-            spin: true,
-            text: runningStep
-                ? `Generating ${runningStep.name}...`
-                : "Preparing generation...",
-        };
-    }
-
-    if (!isAutoEnabled.value) {
-        return {
-            tone: "paused",
-            icon: "circle-info",
-            spin: false,
-            text: state.value.is_complete
-                ? "Every stage is generated."
-                : "Automatic generation is off.",
-        };
-    }
-
-    if (consecutiveAutoErrors.value >= maxAutoContinueErrors) {
-        return {
-            tone: "error",
-            icon: "circle-exclamation",
-            spin: false,
-            text: "Automatic generation paused after repeated request errors.",
-        };
-    }
-
-    if (!canAutoGenerate(state.value)) {
-        return {
-            tone: "paused",
-            icon: "circle-info",
-            spin: false,
-            text: "Every stage is generated.",
-        };
-    }
-
-    if (isAutoContinueScheduled()) {
-        return {
-            tone: "waiting",
-            icon: "hourglass-half",
-            spin: false,
-            text: `Next up: ${nextStep.value.name} in ${autoContinueRemaining.value}s`,
-        };
-    }
-
-    return {
-        tone: "running",
-        icon: "hourglass-half",
-        spin: false,
-        text: `Next up: ${nextStep.value.name}`,
-    };
-});
-
-const autoHintClass = computed(() => {
-    switch (autoGenerationHint.value?.tone) {
-        case "running":
-            return "text-blue-700";
-        case "waiting":
-            return "text-slate-600";
-        case "error":
-            return "text-red-600";
-        default:
-            return "text-slate-500";
-    }
-});
-
-const tabs = computed(() => novelTabs(props.novel, steps.value));
-
+const tabs = computed(() => novelTabs(props.novel, state.value));
 const enabledTabs = computed(() => tabs.value.filter((tab) => tab.enabled));
-
-const activeStep = computed(() => {
-    return (
-        steps.value.find((step) => `step-${step.id}` === activeTabKey.value) ??
-        null
-    );
-});
-
-const activeStageSections = computed(() => {
-    return activeStep.value
-        ? novelStageSectionData(activeStep.value.name, props.novel)
-        : [];
-});
+const activeTab = computed(() => enabledTabs.value.find((tab) => tab.key === activeTabKey.value));
+const activeStageSections = computed(() => novelStageSectionData(activeTabKey.value, props.novel));
+const chapterRecords = computed(() => novelChapters(props.novel));
 
 const selectTab = (tab) => {
     if (!tab?.enabled) {
@@ -523,50 +287,17 @@ const onTabKeydown = (event) => {
     focusTab(activeTabKey.value);
 };
 
-const tabKeyForStepId = (stepId) => {
-    const tab = tabs.value.find((item) => item.stepId === stepId);
-
-    return tab?.enabled ? tab.key : null;
-};
-
-watch(
-    latestCompletedStepId,
-    (stepId) => {
-        const key = tabKeyForStepId(stepId);
-
-        if (key === null) {
-            return;
-        }
-
-        activeTabKey.value = key;
-    },
-    { immediate: true },
-);
-
 watch(
     enabledTabs,
     (available) => {
-        if (available.some((tab) => tab.key === activeTabKey.value)) {
-            return;
+        if (!available.some((tab) => tab.key === activeTabKey.value)) {
+            activeTabKey.value = available.at(-1)?.key ?? null;
         }
-
-        activeTabKey.value = available.length > 0 ? available[0].key : null;
     },
     { immediate: true },
 );
 
-watch(
-    [
-        () => props.auto,
-        isEdit,
-        generationStatus,
-        latestCompletedStepId,
-        () => state.value.is_complete,
-    ],
-    () => {
-        syncAutoContinue();
-    },
-);
+watch(shouldAutoContinue, syncAutoContinue);
 
 onMounted(async () => {
     await nextTick();
@@ -591,6 +322,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
     clearAutoContinue();
+    cancelVisit?.();
 });
 </script>
 
@@ -626,9 +358,14 @@ onBeforeUnmount(() => {
                 </span>
             </div>
 
-            <div v-if="!isEdit" class="px-0 py-6">
+            <div v-if="!isEdit" class="px-0 py-6 space-y-4">
+                <p class="text-sm text-gray-600">
+                    Describe your story in your own words. The AI will infer the
+                    genre, setting, tone, characters, audience, and language
+                    from your idea.
+                </p>
+
                 <NovelGenerationForm
-                    ref="activeStepComponentRef"
                     :novel="novel"
                     @submitting="creating = true"
                     @completed="handleCreated"
@@ -639,8 +376,8 @@ onBeforeUnmount(() => {
                     class="px-0 pt-4 border-t border-gray-200 flex justify-end items-center gap-2"
                 >
                     <button
-                        type="button"
-                        @click="startGeneration"
+                        type="submit"
+                        form="novel-generation-form"
                         :disabled="creating"
                         class="px-5 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-md flex items-center gap-2 transition disabled:opacity-60 disabled:cursor-not-allowed"
                     >
@@ -654,153 +391,122 @@ onBeforeUnmount(() => {
                             icon="wand-magic-sparkles"
                         />
 
-                        {{ creating ? "Generating Foundation..." : "Generate Novel" }}
+                        {{ creating ? "Generating Novel..." : "Generate Novel" }}
                     </button>
                 </div>
             </div>
 
             <div v-else class="px-0 pt-6 space-y-6">
-                <div
-                    class="flex flex-col gap-4 bg-gray-50 border border-gray-200 rounded-xl p-4 lg:flex-row lg:items-center lg:justify-between"
-                >
-                    <div class="space-y-2 flex-1">
-                        <div
-                            class="flex flex-wrap items-center gap-x-3 gap-y-1"
-                        >
-                            <span class="text-sm text-gray-600">
-                                Progress
-                            </span>
-                            <span class="text-sm font-semibold">
-                                {{ completedSteps }} / {{ totalSteps }} stages
-                            </span>
-                            <span class="text-sm font-semibold text-blue-700">
-                                {{ progressPercent }}%
-                            </span>
-                        </div>
+                <div class="rounded-xl border border-gray-200 bg-gray-50 p-4 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <h3 class="text-base font-semibold">
+                            {{ currentStage.label }} — {{ progressPercent }}%
+                        </h3>
 
-                        <div
-                            class="w-full h-2 bg-gray-200 rounded-full overflow-hidden"
-                        >
-                            <div
-                                class="h-full bg-blue-600 rounded-full transition-all"
-                                :style="{ width: `${progressPercent}%` }"
-                            ></div>
+                        <div v-if="!isComplete && !isFailed && !isStopped" class="flex flex-wrap gap-2">
+                            <button
+                                type="button"
+                                :disabled="!!activeAction"
+                                @click="runGeneration()"
+                                class="rounded-md bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-60"
+                            >
+                                <FontAwesomeIcon :icon="isGenerating ? 'spinner' : 'play'" :spin="isGenerating" />
+                                {{ isGenerating ? "Generating…" : "Continue" }}
+                            </button>
+                            <button
+                                type="button"
+                                :disabled="!!activeAction"
+                                @click="stopGeneration"
+                                class="rounded-md border border-red-200 bg-white px-4 py-2 text-sm text-red-700 hover:bg-red-50 disabled:opacity-60"
+                            >
+                                <FontAwesomeIcon :icon="isStopping ? 'spinner' : 'stop'" :spin="isStopping" />
+                                {{ isStopping ? "Stopping…" : "Stop generation" }}
+                            </button>
                         </div>
-
-                        <p
-                            v-if="autoGenerationHint"
-                            class="text-sm flex items-center gap-2"
-                            :class="autoHintClass"
-                        >
-                            <FontAwesomeIcon
-                                :icon="autoGenerationHint.icon"
-                                :spin="autoGenerationHint.spin"
-                            />
-                            {{ autoGenerationHint.text }}
-                        </p>
                     </div>
 
-                    <div class="flex flex-wrap items-center gap-2">
-                        <button
-                            v-if="isRestartable || isOngoing"
-                            type="button"
-                            @click="runGeneration"
-                            :disabled="isGenerating || !nextStep"
-                            class="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-md flex items-center gap-2 transition disabled:opacity-60 disabled:cursor-not-allowed"
-                        >
-                            <FontAwesomeIcon
-                                v-if="isGenerating"
-                                icon="spinner"
-                                spin
-                            />
-                            <FontAwesomeIcon v-else icon="play" />
-                            {{ isRestartable ? "Resume Generation" : "Continue" }}
-                        </button>
-
-                        <button
-                            v-if="isOngoing"
-                            type="button"
-                            @click="stopGeneration"
-                            :disabled="isGenerating"
-                            class="px-4 py-2 text-sm bg-red-500 hover:bg-red-600 text-white rounded-md flex items-center gap-2 transition disabled:opacity-60 disabled:cursor-not-allowed"
-                        >
-                            <FontAwesomeIcon icon="stop" />
-                            Stop
-                        </button>
+                    <div
+                        role="progressbar"
+                        aria-label="Overall generation progress"
+                        :aria-valuenow="progressPercent"
+                        class="h-2 w-full overflow-hidden rounded-full bg-gray-200"
+                    >
+                        <div class="h-full rounded-full bg-blue-600" :style="{ width: `${progressPercent}%` }"></div>
                     </div>
+
+                    <div v-if="currentStage.key === 'chapters'" class="space-y-2 text-sm text-gray-700">
+                        <p>{{ chapters.completed }} of {{ chapters.total }} chapters completed</p>
+                        <div
+                            role="progressbar"
+                            aria-label="Chapter writing progress"
+                            :aria-valuenow="chapters.percent"
+                            class="h-1.5 w-full overflow-hidden rounded-full bg-gray-200"
+                        >
+                            <div class="h-full rounded-full bg-purple-600" :style="{ width: `${chapters.percent}%` }"></div>
+                        </div>
+                    </div>
+
+                    <p v-if="isComplete" role="status" class="text-sm font-medium text-green-700">
+                        Novel generation is complete.
+                    </p>
+                    <p v-else-if="autoContinueRemaining !== null" class="text-sm text-gray-600">
+                        Continuing automatically in {{ autoContinueRemaining }}s.
+                    </p>
+                    <p v-else-if="consecutiveAutoErrors >= maxAutoContinueErrors" role="status" class="text-sm text-red-700">
+                        Automatic generation paused after {{ maxAutoContinueErrors }} request errors. Select Continue to try again.
+                    </p>
                 </div>
 
-                <ol
-                    class="flex gap-2 overflow-x-auto pb-1"
-                    aria-label="Generation stages"
-                >
+                <ol class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Generation stages">
                     <li
-                        v-for="step in steps"
-                        :key="step.id"
-                        class="min-w-[180px] flex-1 rounded-xl border px-3 py-2 transition"
-                        :class="stepCardClass(step.id)"
+                        v-for="stage in stageCards"
+                        :key="stage.key"
+                        :aria-current="stage.key === currentStage.key ? 'step' : undefined"
+                        :class="stage.className"
+                        class="rounded-xl border p-3"
                     >
-                        <div class="flex items-center gap-2">
-                            <span
-                                class="flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold flex-shrink-0"
-                                :class="stepIconClass(step.id)"
-                            >
-                                <FontAwesomeIcon
-                                    v-if="
-                                        stepState(step.id) ===
-                                        stepStatuses.completed
-                                    "
-                                    icon="circle-check"
-                                />
-                                <FontAwesomeIcon
-                                    v-else-if="
-                                        stepState(step.id) === stepStatuses.failed
-                                    "
-                                    icon="circle-xmark"
-                                />
-                                <FontAwesomeIcon
-                                    v-else-if="runningStepId === step.id"
-                                    icon="spinner"
-                                    spin
-                                />
-                                <FontAwesomeIcon v-else icon="hourglass-half" />
-                            </span>
-
-                            <div class="min-w-0">
-                                <p
-                                    class="text-sm font-medium text-gray-900 truncate"
-                                >
-                                    {{ step.name }}
-                                </p>
-                                <p class="text-xs text-gray-500">
-                                    {{ stepLabel(step.id) }}
-                                </p>
-                            </div>
+                        <div class="flex items-center gap-2 text-sm font-semibold">
+                            <FontAwesomeIcon :icon="stage.icon" aria-hidden="true" />
+                            <span>{{ stage.label }}</span>
                         </div>
-
-                        <p
-                            v-if="stepState(step.id) === stepStatuses.failed && stepError(step.id)"
-                            class="text-xs text-red-600 mt-2 break-words"
-                        >
-                            {{ stepError(step.id) }}
-                        </p>
+                        <p class="mt-1 text-xs font-medium">{{ stage.statusLabel }}</p>
+                        <p class="mt-1 text-xs text-gray-700">{{ stage.description }}</p>
                     </li>
                 </ol>
 
-                <p
-                    v-if="failedStep"
-                    class="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-3 flex items-start gap-2"
+                <div
+                    v-if="isFailed || isStopped"
+                    class="flex flex-wrap items-start justify-between gap-3 rounded-lg border px-4 py-3"
+                    :class="isFailed ? 'border-red-200 bg-red-50 text-red-800' : 'border-slate-200 bg-slate-50 text-slate-800'"
                 >
-                    <FontAwesomeIcon
-                        icon="circle-exclamation"
-                        class="mt-0.5"
-                    />
-                    <span>
-                        Stage "{{ failedStep.name }}" failed and is not marked
-                        as generated. Automatic generation is paused. Use
-                        "Resume Generation" to retry it.
-                    </span>
+                    <div :role="isFailed ? 'alert' : 'status'" class="min-w-0 flex-1 text-sm">
+                        <p class="font-semibold">
+                            {{ isFailed ? `Generation failed at ${failedStageLabel}` : `Generation stopped at ${currentStage.label}` }}
+                        </p>
+                        <p v-if="isFailed" class="mt-1 break-words">
+                            {{ state?.error || "Generation could not finish this stage. Retry to continue." }}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        :disabled="!!activeAction"
+                        @click="runGeneration()"
+                        class="rounded-md bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-60"
+                    >
+                        <FontAwesomeIcon :icon="isGenerating ? 'spinner' : 'play'" :spin="isGenerating" />
+                        {{ isGenerating ? "Generating…" : isFailed ? "Retry generation" : "Resume generation" }}
+                    </button>
+                </div>
+
+                <p v-if="requestError" role="alert" class="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                    {{ requestError }}
                 </p>
+
+                <details v-if="novel?.idea || novel?.ai_brain?.name" class="rounded-xl border border-gray-200 p-4 text-sm">
+                    <summary class="cursor-pointer font-medium">Novel brief</summary>
+                    <p v-if="novel?.idea" class="mt-2 whitespace-pre-wrap break-words text-gray-700">{{ novel.idea }}</p>
+                    <p v-if="novel?.ai_brain?.name" class="mt-2 text-gray-600">AI Brain: {{ novel.ai_brain.name }}</p>
+                </details>
 
                 <div
                     role="tablist"
@@ -818,151 +524,62 @@ onBeforeUnmount(() => {
                         :aria-controls="`novel-panel-${tab.key}`"
                         :tabindex="activeTabKey === tab.key ? 0 : -1"
                         :disabled="!tab.enabled"
-                        :class="getTabClass(tab)"
-                        class="shrink-0 px-3 py-2 text-sm font-medium rounded-lg whitespace-nowrap transition flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        :class="[
+                            !tab.enabled ? 'cursor-not-allowed text-gray-400' : 'text-gray-700 hover:bg-gray-100',
+                            activeTabKey === tab.key ? 'bg-white text-blue-800 shadow-sm ring-1 ring-blue-200' : '',
+                        ]"
+                        class="shrink-0 px-3 py-2 text-sm font-medium rounded-lg whitespace-nowrap focus:outline-none focus:ring-2 focus:ring-blue-500"
                         @click="selectTab(tab)"
                     >
-                        <span
-                            aria-hidden="true"
-                            class="w-2 h-2 rounded-full flex-shrink-0"
-                            :class="getTabDotClass(tab.stepId)"
-                        ></span>
-
                         {{ tab.label }}
-
-                        <span
-                            v-if="isLatestCompletedStep(tab.stepId)"
-                            class="text-[10px] font-semibold uppercase tracking-wide text-blue-600"
-                        >
-                            Latest
-                        </span>
                     </button>
                 </div>
 
-                <Transition
-                    mode="out-in"
-                    enter-active-class="transition ease-out duration-200"
-                    enter-from-class="opacity-0 translate-y-1"
-                    leave-active-class="transition ease-in duration-150"
-                    leave-to-class="opacity-0"
+                <div
+                    :id="activeTab ? `novel-panel-${activeTab.key}` : undefined"
+                    :key="activeTab?.key ?? 'empty'"
+                    :role="activeTab ? 'tabpanel' : 'status'"
+                    :aria-labelledby="activeTab ? `novel-tab-${activeTab.key}` : undefined"
+                    :tabindex="activeTab ? 0 : undefined"
+                    class="focus:outline-none"
                 >
-                    <div
-                        :id="
-                            activeTabKey
-                                ? `novel-panel-${activeTabKey}`
-                                : undefined
-                        "
-                        :key="activeTabKey || 'empty'"
-                        :role="activeTabKey ? 'tabpanel' : 'status'"
-                        :aria-labelledby="
-                            activeTabKey
-                                ? `novel-tab-${activeTabKey}`
-                                : undefined
-                        "
-                        :tabindex="activeTabKey ? 0 : undefined"
-                        class="focus:outline-none"
-                    >
-                        <div v-if="activeStep" class="space-y-4">
-                            <div
-                                class="border rounded-lg p-4 flex items-start gap-3 transition"
-                                :class="stepCardClass(activeStep.id)"
-                            >
-                                <span
-                                    class="flex items-center justify-center w-8 h-8 rounded-full text-sm font-bold flex-shrink-0"
-                                    :class="stepIconClass(activeStep.id)"
-                                >
-                                    <FontAwesomeIcon
-                                        v-if="
-                                            stepState(activeStep.id) ===
-                                            stepStatuses.completed
-                                        "
-                                        icon="circle-check"
-                                    />
-                                    <FontAwesomeIcon
-                                        v-else-if="
-                                            stepState(activeStep.id) ===
-                                            stepStatuses.failed
-                                        "
-                                        icon="circle-xmark"
-                                    />
-                                    <FontAwesomeIcon
-                                        v-else-if="
-                                            runningStepId === activeStep.id
-                                        "
-                                        icon="spinner"
-                                        spin
-                                    />
-                                    <FontAwesomeIcon
-                                        v-else
-                                        icon="hourglass-half"
-                                    />
-                                </span>
+                    <NovelChapterContentPanel
+                        v-if="activeTab?.key === 'chapters'"
+                        :chapters="chapterRecords"
+                    />
 
-                                <div class="flex-1 min-w-0">
-                                    <p class="text-sm font-medium text-gray-800">
-                                        {{ activeStep.name }}
-                                    </p>
-                                    <p class="text-xs text-gray-500">
-                                        {{ stepLabel(activeStep.id) }}
-                                    </p>
-                                    <p
-                                        v-if="
-                                            stepState(activeStep.id) ===
-                                                stepStatuses.failed &&
-                                            stepError(activeStep.id)
-                                        "
-                                        class="text-xs text-red-600 mt-1 break-words"
-                                    >
-                                        {{ stepError(activeStep.id) }}
-                                    </p>
-                                </div>
-                            </div>
-
-                            <NovelChapterContentPanel
-                                v-if="activeStep.name === stepNames.chapterContent"
-                                :chapters="props.novel?.novelChapters ?? []"
-                            />
-
-                            <div
-                                v-else
-                                class="space-y-4"
-                            >
-                                <section
-                                    v-for="section in activeStageSections"
-                                    :key="section.key"
-                                    class="border border-gray-200 rounded-xl bg-white p-4 shadow-sm"
-                                >
-                                    <h3
-                                        class="text-sm font-semibold text-gray-900 mb-3"
-                                    >
-                                        {{ section.label }}
-                                    </h3>
-
-                                    <NovelDataPanel :sections="section.data" />
-                                </section>
-                            </div>
-                        </div>
-
-                        <div
-                            v-else
-                            class="border border-dashed border-gray-300 rounded-xl bg-white p-8 text-center"
+                    <div v-else-if="activeTab" class="space-y-4">
+                        <section
+                            v-for="section in activeStageSections"
+                            :key="section.key"
+                            class="border border-gray-200 rounded-xl bg-white p-4 shadow-sm"
                         >
-                            <FontAwesomeIcon
-                                icon="list-check"
-                                class="text-gray-300 text-2xl mb-3"
-                            />
-
-                            <p class="text-sm font-medium text-gray-700">
-                                No generated data yet
-                            </p>
-
-                            <p class="text-xs text-gray-500 mt-1">
-                                Each tab becomes available once its generated
-                                data is stored on this novel.
-                            </p>
-                        </div>
+                            <h3 class="text-sm font-semibold text-gray-900 mb-3">
+                                {{ section.label }}
+                            </h3>
+                            <NovelDataPanel :sections="section.data" />
+                        </section>
                     </div>
-                </Transition>
+
+                    <div
+                        v-else
+                        class="border border-dashed border-gray-300 rounded-xl bg-white p-8 text-center"
+                    >
+                        <FontAwesomeIcon
+                            icon="list-check"
+                            class="text-gray-300 text-2xl mb-3"
+                        />
+
+                        <p class="text-sm font-medium text-gray-700">
+                            No generated data yet
+                        </p>
+
+                        <p class="text-xs text-gray-500 mt-1">
+                            Each tab becomes available once its generated
+                            data is stored on this novel.
+                        </p>
+                    </div>
+                </div>
             </div>
         </div>
     </div>

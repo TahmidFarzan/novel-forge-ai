@@ -1,4 +1,5 @@
 <?php
+
 namespace App\Http\Controllers;
 
 use App\Services\SearchService;
@@ -71,34 +72,6 @@ class SearchController extends Controller
         );
     }
 
-    public function genres(Request $request): JsonResponse
-    {
-        return response()->json(
-            $this->searchService->genres($request)
-        );
-    }
-
-    public function novelTypes(Request $request): JsonResponse
-    {
-        return response()->json(
-            $this->searchService->novelTypes($request)
-        );
-    }
-
-    public function audiences(Request $request): JsonResponse
-    {
-        return response()->json(
-            $this->searchService->audiences($request)
-        );
-    }
-
-    public function languages(Request $request): JsonResponse
-    {
-        return response()->json(
-            $this->searchService->languages($request)
-        );
-    }
-
     public function aiBrains(Request $request): JsonResponse
     {
         return response()->json(
@@ -134,7 +107,7 @@ class SearchController extends Controller
         );
     }
 
-    public function user(string | int $slugOrId): JsonResponse
+    public function user(string|int $slugOrId): JsonResponse
     {
         return response()->json(
             $this->searchService->user($slugOrId)
@@ -148,14 +121,14 @@ class SearchController extends Controller
         );
     }
 
-    public function aiBrain(string | int $slugOrId): JsonResponse
+    public function aiBrain(string|int $slugOrId): JsonResponse
     {
         return response()->json(
             $this->searchService->aiBrain($slugOrId)
         );
     }
 
-    public function userPermission(string | int $slugOrId): JsonResponse
+    public function userPermission(string|int $slugOrId): JsonResponse
     {
         return response()->json(
             $this->searchService->userPermission($slugOrId)

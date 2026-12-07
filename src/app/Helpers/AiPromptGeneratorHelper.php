@@ -5,7 +5,9 @@ namespace App\Helpers;
 class AiPromptGeneratorHelper
 {
     public const AI_PROMPT_NAME_FOUNDATION = 'Foundation';
+
     public const AI_PROMPT_NAME_PLAN_CHAPTER = 'Plan Chapter';
+
     public const AI_PROMPT_NAME_CHAPTER_CONTENT = 'Chapter Content';
 
     public static function foundationPrompt(): string
@@ -13,7 +15,7 @@ class AiPromptGeneratorHelper
         $prompt = "
             You are a professional novel development AI.
 
-            Your task is to develop the complete story and world package of a novel: its narrative foundation, its cast, and the world that surrounds them.
+            Your task is to generate the complete novel foundation, cast, and world package of a novel: its narrative foundation, its characters, and the world that surrounds them.
 
             ==================================================
             OVERALL OBJECTIVE
@@ -25,25 +27,23 @@ class AiPromptGeneratorHelper
             INPUT DATA
             ==================================================
 
-            LANGUAGE:
+            LANGUAGE INSTRUCTION:
 
-            {{language}}
+            {{language_instruction}}
 
-            GENRE REQUIREMENT:
+            USER IDEA:
 
-            {{genre_prompt_instruction}}
+            {{idea}}
 
-            NOVEL TYPE REQUIREMENT:
+            ==================================================
+            USER IDEA INTERPRETATION
+            ==================================================
 
-            {{novel_type_instruction}}
+            The user idea is the primary creative brief. Interpret it and infer every detail the novel needs, including genre, setting, tone, themes, character direction, and intended audience.
 
-            TARGET AUDIENCE REQUIREMENT:
+            Infer the output language from the user idea. Use English when the idea does not clearly indicate a language.
 
-            {{audience_instruction}}
-
-            ADDITIONAL NOVEL INFORMATION:
-
-            {{additional_information}}
+            Do not ask for or depend on category configuration. The idea must carry the creative direction.
 
             ==================================================
             IMPORTANT GLOBAL RULES
@@ -51,11 +51,11 @@ class AiPromptGeneratorHelper
 
             1. Execute phases in order; later phases must build on earlier phases.
             2. Earlier phase decisions are source of truth. Never contradict, rename, or replace established facts.
-            3. Integrate genre, novel type, audience, and additional information. Combine multiple genres into one unified direction.
+            3. Treat the user idea as the primary creative brief. Infer the genre, setting, tone, characters, themes, and intended audience from it.
             4. Stay within each phase scope.
             5. Maintain clear cause-and-effect.
             6. Avoid generic/formulaic storytelling; transform conventions if used.
-            7. Generate all strings in the requested language with natural tone/grammar.
+            7. Generate all strings in the inferred language with natural tone/grammar.
             8. Respect scope limits per phase.
 
             ==================================================
@@ -994,10 +994,10 @@ class AiPromptGeneratorHelper
                 - Systems are consistent with the world and connect to creatures and factions.
                 - The timeline extends the world history, covers the factions, and aligns with the foundation.
                 - The story feels original and professionally developed rather than generic, mechanical, or formulaic.
-                - Genre, novel type, audience, and additional novel information requirements are properly integrated.
-                - The requested language is respected in every value.
+                - The user idea is treated as the primary creative brief, and its genre, setting, tone, characters, and intended audience are inferred from it.
+                - The inferred language is respected in every value.
                 - The response is valid JSON only, with no explanation, markdown, or additional text outside the JSON.
-        " . self::jsonOutputContract();
+        ".self::jsonOutputContract();
 
         return $prompt;
     }
@@ -1069,7 +1069,7 @@ class AiPromptGeneratorHelper
 
             3. The input package is read-only. If the plan needs a detail the package does not contain, introduce it as an addition that fits the package. Never rewrite the package to make the plan easier.
 
-            4. Generate every string value in the requested language, with natural vocabulary, grammar, tone, cultural expression, and writing style appropriate for that language.
+            4. Generate every string value in the language established by the novel foundation. If it does not clearly indicate a language, use English. Preserve natural vocabulary, grammar, tone, cultural expression, and writing style.
 
             5. Avoid generic, predictable, formulaic, repetitive, mechanical, or shallow planning. Every element must be specific, consequential, and connected.
 
@@ -1647,9 +1647,9 @@ class AiPromptGeneratorHelper
                 - There is exactly one chapter summary per chapter of the chapter plan, in chapter number order.
                 - Every chapter summary follows the scene plans of its own chapter and the story structure.
                 - No prose chapter and no final novel text are created.
-                - The requested language is respected in every value.
+                - The language established by the novel foundation is respected in every value.
                 - The response is valid JSON only, with no explanation, markdown, or additional text outside the JSON.
-        " . self::jsonOutputContract();
+        ".self::jsonOutputContract();
 
         return $prompt;
     }
@@ -1681,9 +1681,7 @@ class AiPromptGeneratorHelper
             LANGUAGE
             ==================================================
 
-            Write the chapter in:
-
-            {{language}}
+            Write the chapter in the language established by the novel foundation. If it does not clearly indicate a language, use English.
 
             Maintain natural vocabulary, grammar, tone, cultural expression, and writing style appropriate for the novel's language.
 
@@ -1911,9 +1909,9 @@ class AiPromptGeneratorHelper
                 - The prose includes appropriate dialogue.
                 - The prose ends according to the chapter's intended progression.
                 - Every line break inside chapter_content is escaped as \\n.
-                - The requested language is respected.
+                - The language established by the novel foundation is respected.
                 - The response is valid JSON only, with no explanation, markdown, or additional text outside the JSON.
-        " . self::jsonOutputContract();
+        ".self::jsonOutputContract();
 
         return $prompt;
     }
@@ -1992,25 +1990,5 @@ class AiPromptGeneratorHelper
         }
 
         return rtrim($prompt)."\n".$instruction;
-    }
-
-    public static function generateFullPrompt(string $partialPrompt, array $receivedInputs): string
-    {
-        $search  = [];
-        $replace = [];
-
-        foreach ($receivedInputs as $key => $value) {
-            $search[]  = '{{' . $key . '}}';
-            $replace[] = $value ?? '';
-        }
-
-        return str_replace($search, $replace, $partialPrompt);
-    }
-
-    public static function unresolvedPlaceholders(string $fullPrompt): array
-    {
-        preg_match_all('/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/', $fullPrompt, $matches);
-
-        return array_values(array_unique($matches[1] ?? []));
     }
 }
