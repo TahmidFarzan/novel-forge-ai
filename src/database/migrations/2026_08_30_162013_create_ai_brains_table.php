@@ -15,6 +15,7 @@ return new class extends Migration
             $table->id();
             $table->string('name', 255);
             $table->string('model', 500);
+            $table->string('provider', 100)->nullable();
             $table->string('api_url', 500);
             $table->text('brief')->nullable();
             $table->text('focus')->nullable();
