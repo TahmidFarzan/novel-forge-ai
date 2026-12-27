@@ -170,7 +170,7 @@ onUnmounted(() => {
                 Novels
             </h2>
 
-            <a v-if="canCreate()" :href="route('back-office.novels.create')"
+            <a v-if="canCreate()" :href="route('back-office.novels.generate.index')"
                 class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md flex items-center gap-2 transition">
                 <FontAwesomeIcon icon="plus" />
                 Create
@@ -331,7 +331,7 @@ onUnmounted(() => {
             leave-active-class="transition-all duration-200 ease-in"
             leave-from-class="opacity-100 translate-y-0 scale-100"
             leave-to-class="opacity-0 translate-y-4 scale-95">
-            <a v-if="canCreate() && showFloatingButton" :href="route('back-office.novels.create')"
+            <a v-if="canCreate() && showFloatingButton" :href="route('back-office.novels.generate.index')"
                 class="fixed bottom-6 right-6 z-40 bg-purple-600 hover:bg-purple-700 text-white px-4 py-3 rounded-full shadow-lg flex items-center gap-2 transition"
                 title="Create Novel">
                 <FontAwesomeIcon icon="wand-magic-sparkles" />

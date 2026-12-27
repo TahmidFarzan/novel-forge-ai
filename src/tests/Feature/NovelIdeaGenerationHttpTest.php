@@ -59,7 +59,7 @@ class NovelIdeaGenerationHttpTest extends TestCase
     {
         $payload = array_filter(array_replace($this->payload(), $overrides), fn ($value) => $value !== null);
 
-        $this->postJson(route('back-office.novels.create.generate'), $payload)
+        $this->postJson(route('back-office.novels.generate'), $payload)
             ->assertUnprocessable()
             ->assertJsonValidationErrors($field);
 
@@ -84,7 +84,7 @@ class NovelIdeaGenerationHttpTest extends TestCase
 
     public function test_create_page_exposes_pending_state_and_ai_brain_choices(): void
     {
-        $this->inertiaPage(route('back-office.novels.create'))
+        $this->inertiaPage(route('back-office.novels.generate'))
             ->assertJsonPath('props.generationState', app(NovelGenerationStateService::class)->state(new Novel))
             ->assertJsonPath('props.aiBrains.items.0.id', $this->brain->id);
     }
@@ -103,7 +103,7 @@ class NovelIdeaGenerationHttpTest extends TestCase
             ])),
         ]);
 
-        $response = $this->post(route('back-office.novels.create.generate'), $this->payload() + [
+        $response = $this->post(route('back-office.novels.generate'), $this->payload() + [
             'audience_id' => 9999,
             'language_id' => 9999,
             'novel_type_id' => 9999,
@@ -130,7 +130,7 @@ class NovelIdeaGenerationHttpTest extends TestCase
             ->push(['response' => 'invalid JSON', 'done' => true])
             ->push($this->completion(['title' => 'The Mapmaker', 'novel_foundation' => ['setting' => 'A coast']]))]);
 
-        $response = $this->post(route('back-office.novels.create.generate'), $this->payload());
+        $response = $this->post(route('back-office.novels.generate'), $this->payload());
         $novel = Novel::query()->sole();
         $edit = route('back-office.novels.edit', $novel);
         $response->assertRedirect($edit)->assertSessionHas('flash_message.status', 'error');
@@ -183,7 +183,7 @@ class NovelIdeaGenerationHttpTest extends TestCase
         $user->setRelation('profileImage', null);
         $this->actingAs($user);
 
-        $this->post(route('back-office.novels.create.generate'), $this->payload())->assertForbidden();
+        $this->post(route('back-office.novels.generate'), $this->payload())->assertForbidden();
         $this->get(route('back-office.novels.edit', $novel))->assertForbidden();
         $this->patch(route('back-office.novels.generate', $novel))->assertForbidden();
         $this->patch(route('back-office.novels.stop', $novel))->assertForbidden();

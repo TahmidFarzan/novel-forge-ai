@@ -36,8 +36,8 @@ class RemovedModuleRoutesTest extends TestCase
     {
         return [
             ['back-office.novels.index', 'back-office/novels', 'GET'],
-            ['back-office.novels.create', 'back-office/novels/create', 'GET'],
-            ['back-office.novels.create.generate', 'back-office/novels/create/generate', 'POST'],
+            ['back-office.novels.generate.index', 'back-office/novels/generate', 'GET'],
+            ['back-office.novels.generate', 'back-office/novels/generate', 'POST'],
             ['back-office.novels.edit', 'back-office/novels/{slug}/edit', 'GET'],
             ['back-office.novels.generate', 'back-office/novels/{slug}/generate', 'PATCH'],
             ['back-office.novels.stop', 'back-office/novels/{slug}/stop', 'PATCH'],

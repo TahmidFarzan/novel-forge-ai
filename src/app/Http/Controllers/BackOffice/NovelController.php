@@ -53,7 +53,7 @@ class NovelController extends Controller
         return $this->renderGenerationPage($request, $novel);
     }
 
-    public function createGenerate(NovelGenerationRequest $request): RedirectResponse
+    public function generateSave(NovelGenerationRequest $request): RedirectResponse
     {
         $novel = $this->novelService->new();
         Gate::authorize('create', $novel);
@@ -61,7 +61,7 @@ class NovelController extends Controller
         $result = $this->novelService->createFromGenerationRequest($request);
 
         if (! $result['novel']?->slug) {
-            return to_route('back-office.novels.create')->with('flash_message', [
+            return to_route('back-office.novels.generate.index')->with('flash_message', [
                 'message' => $result['message'],
                 'status' => $result['status'],
             ]);
@@ -102,7 +102,7 @@ class NovelController extends Controller
 
     private function renderGenerationPage(Request $request, Novel $novel): InertiaResponse
     {
-        return Inertia::render('back-office/novels/Create', [
+        return Inertia::render('back-office/novels/Generate', [
             'novel' => $novel,
             'generationState' => $this->novelGenerationStateService->state($novel),
             'auto' => $request->boolean('auto'),

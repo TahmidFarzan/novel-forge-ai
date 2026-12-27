@@ -163,10 +163,11 @@ Route::prefix('back-office')->name('back-office.')->middleware(['auth'])->group(
 
     Route::prefix('novels')->name('novels.')->group(function () {
         Route::get('/', [NovelController::class, 'index'])->name('index');
-        Route::get('create', [NovelController::class, 'create'])->name('create');
 
-        Route::prefix('create')->name('create.')->group(function () {
-            Route::post('generate', [NovelController::class, 'createGenerate'])->name('generate');
+
+        Route::prefix('generate')->name('generate.')->group(function () {
+            Route::get('/', [NovelController::class, 'create'])->name('index');
+            Route::post('save', [NovelController::class, 'generateSave'])->name('save');
         });
 
         Route::prefix('{slug}')->group(function () {

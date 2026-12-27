@@ -250,7 +250,7 @@ class NovelGenerationAcceptanceTest extends TestCase
 
     private function createNovel(string $idea = self::IDEA): Novel
     {
-        $response = $this->post(route('back-office.novels.create.generate'), [
+        $response = $this->post(route('back-office.novels.generate'), [
             'ai_brain_id' => $this->brain->id,
             'idea' => $idea,
         ]);

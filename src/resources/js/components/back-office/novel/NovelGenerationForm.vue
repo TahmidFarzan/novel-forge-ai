@@ -54,7 +54,7 @@ function submit() {
 
     emit("submitting");
 
-    generationForm.post(route("back-office.novels.create.generate"), {
+    generationForm.post(route("back-office.novels.generate.save"), {
         preserveScroll: true,
         preserveState: true,
         onSuccess: () => {

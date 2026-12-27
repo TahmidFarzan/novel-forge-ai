@@ -271,7 +271,7 @@ class NovelGenerationStateTest extends TestCase
 
     private function createNovel()
     {
-        return $this->actingAs($this->user)->post(route('back-office.novels.create.generate'), $this->payload());
+        return $this->actingAs($this->user)->post(route('back-office.novels.generate'), $this->payload());
     }
 
     private function continueGeneration(Novel $novel)
