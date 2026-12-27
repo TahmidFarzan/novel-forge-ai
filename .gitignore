@@ -256,4 +256,4 @@ __marimo__/
 # ollama/scripts/ tracked. Only local overrides are ignored; downloaded models
 # live in the Docker volume "novel-forge-ai-ollama-models", never in the repo.
 # ---------------------------------------------------------------------------
-/ollama/.env
+/docs/dev
