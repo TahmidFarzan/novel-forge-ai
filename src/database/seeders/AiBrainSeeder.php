@@ -31,6 +31,7 @@ class AiBrainSeeder extends Seeder
             AiBrain::factory()->state([
                 'name'              => $aiBrain->name,
                 'model'             => $aiBrain->model,
+                'provider'          => $aiBrain->provider ?? null,
                 'api_url'           => $aiBrain->api_url,
                 'brief'             => $aiBrain->brief ?? null,
                 'focus'             => $aiBrain->focus ?? null,

@@ -290,10 +290,6 @@ class NovelGeneratorService
     {
         $timeout = (int) ($novel->aiBrain?->timeout_seconds ?? 0);
 
-        if ($timeout <= 0) {
-            $timeout = OllamaService::DEFAULT_HTTP_TIMEOUT_SECONDS;
-        }
-
-        return $timeout + self::GENERATION_LOCK_BUFFER_SECONDS;
+        return max(1, $timeout) + self::GENERATION_LOCK_BUFFER_SECONDS;
     }
 }

@@ -8,27 +8,22 @@ class SeederHelper
 {
     public static function aiBrains()
     {
-        $configBrains = config('ai-brain.ai-brains', []);
-
-        return collect($configBrains)->map(function ($brain, $key) {
-
-            return (object) [
-                'key' => $key,
-                'name' => $brain['name'] ?? null,
-                'model' => $brain['model'] ?? null,
-                'provider' => $brain['provider'] ?? null,
-                'output_type' => $brain['output_type'] ?? [],
-                'api_url' => $brain['api_url'] ?? null,
-                'brief' => $brain['brief'] ?? null,
-                'focus' => $brain['focus'] ?? null,
-                'context_window' => $brain['context_window'] ?? null,
-                'average_latency' => $brain['average_latency'] ?? null,
-                'minimum_wait_time' => $brain['minimum_wait_time'] ?? null,
-                'timeout_seconds' => $brain['timeout_seconds'] ?? null,
-                'max_output_tokens' => $brain['max_output_tokens'] ?? null,
-            ];
-
-        });
+        return collect([
+            (object) [
+                'name'              => 'Ollama: Qwen3 4B Q4',
+                'model'             => 'qwen3:4b',
+                'provider'          => 'Ollama',
+                'output_type'       => ['text'],
+                'api_url'           => 'http://localhost:11434',
+                'brief'             => 'Local Ollama writing model for story generation, chapter writing and structured generation.',
+                'focus'             => 'Story writing, creative writing, long-form chapter content, structured generation',
+                'context_window'    => 32768,
+                'average_latency'   => 12.00,
+                'minimum_wait_time' => 0,
+                'timeout_seconds'   => 600,
+                'max_output_tokens' => 8192,
+            ],
+        ]);
     }
 
     public static function aiPrompts()

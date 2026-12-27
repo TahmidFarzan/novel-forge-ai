@@ -26,7 +26,7 @@ const pageTitle = computed(() => {
 const saveForm = useForm({
     name: aiBrain?.name || null,
     model: aiBrain?.model || null,
-    provider: aiBrain?.provider || 'Ollama',
+    provider: aiBrain?.provider ?? null,
     api_url: aiBrain?.api_url || null,
     brief: aiBrain?.brief || null,
     focus: aiBrain?.focus || null,
@@ -58,6 +58,13 @@ function validateForm() {
     if (!saveForm.api_url) {
         saveForm.setError("api_url", "API URL is required");
         valid = false;
+    } else {
+        try {
+            new URL(saveForm.api_url);
+        } catch {
+            saveForm.setError("api_url", "API URL must be a valid URL.");
+            valid = false;
+        }
     }
 
     if (!saveForm.context_window) {
@@ -246,7 +253,7 @@ onMounted(async () => {
                                 v-model="saveForm.provider"
                                 placeholder="Ollama"
                                 class="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                                :class="saveForm.errors.provider ? 'border-red-500' : 'border-gray-300'" readonly/>
+                                :class="saveForm.errors.provider ? 'border-red-500' : 'border-gray-300'"/>
 
                             <p v-if="saveForm.errors.provider" class="text-red-500 text-sm mt-1">
                                 {{ saveForm.errors.provider }}

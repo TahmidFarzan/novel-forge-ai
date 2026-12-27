@@ -119,16 +119,13 @@ not require authentication.
 
 ### Model catalog
 
-`src/config/ai-brain.php` defines the available brains. The default entry is
-`qwen3:4b`; the local DDEV environment sets an 8192-token context window, an
-8192-token output limit, and a 1500-second request timeout through `src/.env`
-(`AI_BRAIN_CONTEXT_WINDOW`, `AI_BRAIN_MAX_OUTPUT_TOKENS`,
-`AI_BRAIN_TIMEOUT_SECONDS`). The endpoint is read from `AI_BRAIN_URL` (falling
-back to `OLLAMA_URL`), which points at `http://host.docker.internal:11434` in
-DDEV. Seeder `AiBrainSeeder` copies the catalog into the database, and
-`AiBrainAiBrainOutputTypeSeeder` links each brain to its supported output types.
-At runtime the database record is authoritative, with the config acting as a
-default.
+AI Brain settings are stored exclusively in the `ai_brains` table and managed
+through the Back Office. `SeederHelper::aiBrains()` provides the initial record
+for `AiBrainSeeder` on fresh installs, and `AiBrainAiBrainOutputTypeSeeder`
+links seeded brains to their supported output types in
+`ai_brain_ai_brain_output_type`. At runtime, generation resolves the brain
+through `novels.ai_brain_id` and reads its endpoint, model, token budget, and
+timeout directly from that database record.
 
 
 ## Back office
@@ -165,7 +162,7 @@ src/
 │   ├── Events/ Listeners/
 │   ├── Observers/ Policies/ Providers/
 │   └── Support/         PromptContextEncoder
-├── config/              Framework and app configuration (incl. ai-brain.php)
+├── config/              Framework and app configuration
 ├── database/            Migrations, factories, seeders
 ├── resources/
 │   ├── js/              Vue app, Inertia pages, components

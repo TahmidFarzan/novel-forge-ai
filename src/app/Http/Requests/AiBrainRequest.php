@@ -29,7 +29,7 @@ class AiBrainRequest extends FormRequest
                 'max:500',
                 Rule::unique('ai_brains', 'model')->ignore($aiBrain?->id)
             ],
-            'api_url'           => ['required', 'string', 'max:500'],
+            'api_url'           => ['required', 'url', 'max:500'],
             'provider'          => ['nullable', 'string', 'max:100'],
             'brief'             => ['nullable', 'string'],
             'focus'             => ['nullable', 'string'],
@@ -53,6 +53,7 @@ class AiBrainRequest extends FormRequest
             'model.required'             => 'The model field is required.',
             'model.string'               => 'The model must be a string.',
             'api_url.required'           => 'The API URL field is required.',
+            'api_url.url'                => 'The API URL must be a valid URL.',
             'api_url.string'             => 'The API URL must be a string.',
             'provider.string'            => 'The provider must be a string.',
             'context_window.required'    => 'The context window field is required.',

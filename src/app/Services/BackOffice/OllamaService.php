@@ -44,18 +44,20 @@ class OllamaService
     {
         $brain = $novel->aiBrain;
 
-        if (! $brain instanceof AiBrain) {
-            throw new UnexpectedValueException('No AI Brain is configured for this novel.');
-        }
+        $apiUrl = trim((string) $brain->api_url) ?? '';
+        $model = trim((string) $brain->model) ?? '';
+        $timeout = (int) $brain->timeout_seconds ?? 0;
+        $maxOutputTokens = $brain->max_output_tokens ?? null;
+
 
         return $this->generate(
             $promptCode,
-            $brain->api_url,
-            $brain->model,
+            $apiUrl,
+            $model,
             $this->aiPromptService->findByCode($promptCode),
             $inputs,
-            $brain->max_output_tokens,
-            $brain->timeout_seconds,
+            $maxOutputTokens,
+            $timeout,
         );
     }
 
@@ -76,6 +78,21 @@ class OllamaService
         $payload = $this->buildPayload($model, $data, $maxOutputTokens);
 
         try {
+            if ($url === '') {
+                Log::error('AI generation request failed. Url not exit.');
+            }
+
+            if ($model === '') {
+                Log::error('AI generation request failed. Ai model not exit.');
+            }
+
+            if ($timeout < 1) {
+                Log::error('AI generation request failed. Timeout less then 1.');
+            }
+
+            if ($maxOutputTokens < 1) {
+                Log::error('AI generation request failed. Maxout more then limit.');
+            }
             $response = $this->post($promptCode, rtrim($url, '/'), $payload, $requestTimeout);
         } catch (Exception $exception) {
             Log::error('AI generation request failed.', [
@@ -214,7 +231,7 @@ class OllamaService
 
         if (json_last_error() !== JSON_ERROR_NONE) {
             Log::error('AI response was not valid JSON.', ['prompt' => $promptCode, 'error' => json_last_error_msg(), 'content' => $normalized]);
-            throw new UnexpectedValueException('The AI response was not valid JSON. '.json_last_error_msg());
+            throw new UnexpectedValueException('The AI response was not valid JSON. ' . json_last_error_msg());
         }
 
         if (! is_array($decoded)) {
@@ -353,7 +370,7 @@ class OllamaService
         $requestEndpoint = rtrim($endpoint, '/');
 
         if (! str_ends_with($requestEndpoint, '/api/generate') && ! str_ends_with($requestEndpoint, '/v1/chat/completions')) {
-            $requestEndpoint = rtrim($requestEndpoint, '/').'/api/generate';
+            $requestEndpoint = rtrim($requestEndpoint, '/') . '/api/generate';
         }
 
         $http = Http::connectTimeout(self::DEFAULT_API_CONNECT_TIMEOUT_SECONDS)

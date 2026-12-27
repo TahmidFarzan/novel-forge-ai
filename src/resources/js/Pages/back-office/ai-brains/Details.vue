@@ -231,7 +231,7 @@ onMounted(async () => {
                 </span>
 
                 <span
-                    v-if="!aiBrain?.aiBrainOutputTypes?.length"
+                    v-if="!aiBrain?.ai_brain_output_types?.length"
                     class="text-sm text-gray-500"
                 >
                     N/A

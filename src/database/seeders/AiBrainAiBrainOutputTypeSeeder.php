@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Helpers\SeederHelper;
 use App\Models\AiBrain;
 use App\Models\AiBrainOutputType;
 use Illuminate\Database\Seeder;
@@ -27,21 +28,14 @@ class AiBrainAiBrainOutputTypeSeeder extends Seeder
             DB::table('ai_brain_ai_brain_output_type')->truncate();
         }
 
-        $mapping = [
-            'qwen3:4b' => [
-                'text',
-            ],
-        ];
-
-        foreach ($mapping as $aiBrainModel => $aiBrainOutputTypeSlugs) {
-
-            $aiBrain = AiBrain::where('model', $aiBrainModel)->first();
+        foreach (SeederHelper::aiBrains() as $seedAiBrain) {
+            $aiBrain = AiBrain::where('model', $seedAiBrain->model)->first();
 
             if (! $aiBrain) {
                 continue;
             }
 
-            $aiBrainOutputTypeIds = AiBrainOutputType::whereIn('slug', $aiBrainOutputTypeSlugs)
+            $aiBrainOutputTypeIds = AiBrainOutputType::whereIn('slug', (array) ($seedAiBrain->output_type ?? []))
                 ->pluck('id')
                 ->toArray();
 

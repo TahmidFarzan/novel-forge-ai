@@ -37,7 +37,6 @@ DDEV development.
 │   └── ddev-verify-root.ps1 Read-only verification
 ├── src/                    Laravel application source
 │   ├── app/                Application code (services, models, controllers)
-│   ├── config/ai-brain.php AI model catalog
 │   ├── database/           Migrations, seeders, SQLite database
 │   ├── public/             Web document root (served as src/public)
 │   ├── resources/          Vue pages/components, CSS, Inertia entrypoint
@@ -74,8 +73,6 @@ cd novel-forge-ai   # repository root (authoritative DDEV approot)
 
 # Only when src/.env does not exist yet; never overwrite an existing .env.
 Copy-Item src\.env.example src\.env
-# Fresh clones: in src\.env set AI_BRAIN_URL=http://host.docker.internal:11434,
-# AI_BRAIN_CONTEXT_WINDOW=8192, AI_BRAIN_TIMEOUT_SECONDS=1500 (see Installation).
 
 # Recommended: discovers the root, recovers stale DDEV registration if needed, and starts DDEV.
 .\scripts\ddev-start.ps1
@@ -211,10 +208,12 @@ development Ollama port publicly; see [ollama/README.md](ollama/README.md).
 
 ## AI model configuration
 
-The model catalog lives in `src/config/ai-brain.php` and is seeded into the
-database. The active endpoint is read from `AI_BRAIN_URL` (with `OLLAMA_URL` as
-a fallback). The current local setup uses a 8192-token context window and a
-1500-second request timeout, sized for CPU-only generation on this host.
+AI Brain settings are stored in the `ai_brains` table and managed through the
+Back Office AI Brains screens. `AiBrainSeeder` seeds one default Ollama record
+for fresh installations; `AiBrainAiBrainOutputTypeSeeder` links it to its
+supported output types in `ai_brain_ai_brain_output_type`. Generation always
+uses the AI Brain selected for the novel (`novels.ai_brain_id`), including its
+endpoint, model, max output tokens, and timeout.
 
 ## License
 
